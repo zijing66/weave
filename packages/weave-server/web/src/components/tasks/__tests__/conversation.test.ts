@@ -1157,6 +1157,16 @@ describe('serializeDraft（composer DOM → 要发出去的原文）', () => {
     expect(serializeDraft(draft([chip]))).toBe('');
   });
 
+  it('⑥-e 上传中占位胶囊不参与序列化与快照（正文照常拼接、占位整枚跳过）', () => {
+    const pending = el('SPAN', [text('上传中…')], { 'data-attach-pending': 'file:1' });
+    const root = draft([text('先看 '), pending, text(' 再说')]);
+    expect(serializeDraft(root)).toBe('先看  再说');
+    expect(draftSnapshotOf(root as unknown as HTMLElement, [])).toEqual({
+      parts: [{ t: '先看  再说' }],
+      staged: [],
+    });
+  });
+
   it('⑥-d 附件胶囊进快照（a/p/n/m 四元组），快照序列化与 DOM 序列化同值', () => {
     const chip = el('SPAN', [text('notes.md')], {
       'data-attach': 'a'.repeat(64),

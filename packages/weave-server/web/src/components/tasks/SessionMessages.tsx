@@ -22,7 +22,6 @@ import { useConvQueue } from './use-conv-queue';
 import { useSessionControls } from './use-session-controls';
 import { useConvWindow } from './use-conv-window';
 import { attachedFilesFrom, type StagedFile } from './attach';
-import { requeueSharedFiles, subscribeSharedFiles, takeSharedFiles } from '@/lib/share-target';
 import { editsWindowOf, sessionWidgetToolTabsOf } from './conv-model';
 import type { CmdInfo, CmdSigil } from './draft-editor';
 import { useConvCommands } from './use-conv-commands';
@@ -31,6 +30,7 @@ import { useConvQuote } from './use-conv-quote';
 import { useConvShuttle } from './use-conv-shuttle';
 import { useConvDialogState } from './use-conv-dialog-state';
 import { useConvActions } from './use-conv-actions';
+import { useSharedFiles } from './use-shared-files';
 import { useConvDraftHandoff } from './use-conv-draft-handoff';
 import { useConvInteractions } from './use-conv-interactions';
 import { ConvPanelMain } from './conv-panel-main';
@@ -314,7 +314,8 @@ function SessionMessagesContent({
   const {
     draft, setDraft, draftRef,
     sessionPickerOpen, setSessionPickerOpen,
-    insertText, buildChip, buildCmdChip, buildAttachChip, insertAttach,
+    insertText, buildChip, buildCmdChip, buildAttachChip,
+    insertPendingAttach, completeAttachChip, removePendingAttach,
     insertRefs,
     closePicker, insertSessionTarget, closeSessionPicker,
     buildSessionChip, insertProjectTarget, buildProjectChip,
@@ -351,7 +352,9 @@ function SessionMessagesContent({
     draftRef,
     setDraft,
     setDraftText,
-    insertAttach,
+    insertPendingAttach,
+    completeAttachChip,
+    removePendingAttach,
     stick,
     fb,
     t,
@@ -361,28 +364,7 @@ function SessionMessagesContent({
     newestQueuedId,
   });
   const { stageFiles, unstage, send } = queue;
-  const stageFilesRef = useRef(stageFiles);
-  stageFilesRef.current = stageFiles;
-  useEffect(() => {
-    if (poppedOut) return;
-    let cancelled = false;
-    const deliver = (): void => {
-      void takeSharedFiles(sessionId).then((files) => {
-        if (files.length === 0) return;
-        if (cancelled) {
-          requeueSharedFiles(sessionId, files);
-          return;
-        }
-        stageFilesRef.current(files);
-      });
-    };
-    deliver();
-    const unsubscribe = subscribeSharedFiles(sessionId, deliver);
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
-  }, [sessionId, poppedOut]);
+  useSharedFiles({ sessionId, poppedOut, stageFiles });
 
   // 会话控制面（执行模式/模型/effort）：显示恒为「最后已知」，切换只标本地乐观态
   const controls = useSessionControls({
@@ -564,7 +546,7 @@ function SessionMessagesContent({
         onDrop={(e) => {
           e.preventDefault();
           const files = attachedFilesFrom(e.dataTransfer);
-          if (files.length > 0) stageFiles(files);
+          if (files.length > 0) stageFiles(files, editor.anchorAtPoint(e.clientX, e.clientY));
         }}
       >
         <ConvPanelHeader

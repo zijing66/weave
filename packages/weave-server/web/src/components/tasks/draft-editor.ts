@@ -26,6 +26,8 @@ export const ATTACH_ATTR = 'data-attach';
 export const ATTACH_NAME_ATTR = 'data-attach-name';
 export const ATTACH_PATH_ATTR = 'data-attach-path';
 export const ATTACH_MEDIA_ATTR = 'data-attach-media';
+/** 上传中的占位胶囊：值 = 暂存格本地键；不参与序列化/快照/发送。 */
+export const ATTACH_PENDING_ATTR = 'data-attach-pending';
 
 /** 会话目标胶囊（`#` 引用）：值 = 目标会话 id。**发送语义 = 本会话的一次普通
  *  prompt**：序列化把胶囊展开成 `#<会话名>` 标注（模型可读的收件人指示），由
@@ -102,6 +104,7 @@ function draftTokensOf(root: Node | null): DraftToken[] {
       chip(el, ref);
       return;
     }
+    if (el.getAttribute(ATTACH_PENDING_ATTR) != null) return;
     const attach = el.getAttribute(ATTACH_ATTR);
     if (attach != null) {
       out.push({
@@ -475,7 +478,7 @@ export function buildSegments(text: string, refs: readonly RecognizedRef[]): Dra
 /** 原子胶囊（引用/命令/附件/会话/项目）：触发判据里的词边界单位。胶囊内部文本
  *  是表达式（引用自带 `@`）——照吐出来会把「胶囊后敲 `@`」误判成粘着字（前一个
  *  字符是路径的 `/`），孤立 `@` 静默留在正文；折算成一个空格才是「词边界」本意。 */
-const CHIP_ATTRS = [REF_ATTR, CMD_ATTR, ATTACH_ATTR, SESSION_ATTR, PROJECT_ATTR];
+const CHIP_ATTRS = [REF_ATTR, CMD_ATTR, ATTACH_ATTR, ATTACH_PENDING_ATTR, SESSION_ATTR, PROJECT_ATTR];
 
 const isChipEl = (el: HTMLElement): boolean => CHIP_ATTRS.some((a) => el.getAttribute(a) != null);
 
@@ -531,12 +534,27 @@ export function textBeforeCaret(root: Node, range: Range): string {
  *  布局全部同构（2026-11-04：对齐/内边距/行高统一走 CHIP_BASE，颜色与截断
  *  才是变体）——inline-flex + align-middle 与中文字基线对齐，错位消除。 */
 const CHIP_BASE =
-  'mx-0.5 inline-flex max-w-full items-center truncate rounded-full border px-1.5 align-middle font-mono text-11 leading-[1.5]';
+  'mx-0.5 inline-flex max-w-full cursor-grab items-center truncate rounded-full border px-1.5 align-middle font-mono text-11 leading-[1.5]';
 
 export const REF_CHIP_CLASS = `${CHIP_BASE} max-w-[16rem] border-blue-500/40 bg-blue-500/15 text-blue-200`;
 
 /** 附件占位胶囊：绿色系（与引用蓝、命令黄/红区分开），微缩略图 + 截短名。 */
 export const ATTACH_CHIP_CLASS = `${CHIP_BASE} max-w-[12rem] gap-1 border-emerald-500/40 bg-emerald-500/15 text-emerald-200`;
+
+/** 上传中占位：同附件胶囊，降低对比度 + 虚线边，区别于已落盘。 */
+export const ATTACH_PENDING_CHIP_CLASS = `${CHIP_BASE} max-w-[12rem] gap-1 border-dashed border-emerald-500/40 bg-emerald-500/10 text-emerald-200/70`;
+
+/** 可拖动胶囊的容器级委托选择器（占位也算，位置随上传完成原地替换）。 */
+export const DRAGGABLE_CHIP_SELECTOR = [
+  REF_ATTR,
+  CMD_ATTR,
+  ATTACH_ATTR,
+  ATTACH_PENDING_ATTR,
+  SESSION_ATTR,
+  PROJECT_ATTR,
+]
+  .map((a) => `[${a}]`)
+  .join(',');
 
 /** 命令胶囊：黄色系、**不截断**（命令名本来就短，截断只会藏掉分辨它们的最后几位）。 */
 const CMD_CHIP_CLASS = `${CHIP_BASE} max-w-none whitespace-nowrap border-amber-500/40 bg-amber-500/15 text-amber-200`;

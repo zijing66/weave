@@ -11,6 +11,9 @@ export const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 export const FILE_MAX_BYTES = 512 * 1024 * 1024;
 export const ATTACH_MAX_COUNT = 8;
 
+/** 选文件三入口共用签名（锚点 = 点选文件框前记住的插入点 / 粘贴/丢下时的光标位置）。 */
+export type StageFiles = (files: FileList | File[], placement?: Range | null) => void;
+
 /** 图片判据：四种支持图（MIME 精确命中，或无 type 时的扩展名兜底——移动浏览器
  *  的剪贴板项偶尔不带 type）。**不收其它 image/***（svg 等）：服务端只把这四种
  *  当图（缩略图/内联进上下文），其余 image/* 硬判成图会被类型白名单拒掉——

@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type DragEvent as ReactDragEvent, type SetStateAction } from 'react';
-import { api, API_BASE } from '@/lib/api';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { api } from '@/lib/api';
 import type { HarnessCommandRow, UploadFile } from '@/lib/api';
 import type { PickItem, PickTarget } from './FilePicker';
 import {
   applyDraftSnapshot,
   buildSegments,
-  cmdChipClass,
   cmdMenuMatches,
   cmdQueryIn,
   hasRefCandidate,
@@ -15,31 +14,30 @@ import {
   textBeforeCaret,
   writeDraftSnapshot,
   draftSnapshotOf,
-  ATTACH_ATTR,
-  ATTACH_MEDIA_ATTR,
-  ATTACH_NAME_ATTR,
-  ATTACH_PATH_ATTR,
-  CMD_ATTR,
-  CMD_SIG_ATTR,
-  CMD_SRC_ATTR,
-  REF_ATTR,
+  ATTACH_PENDING_ATTR,
   REF_KIND_ATTR,
   REF_LINES_ATTR,
   REF_PATH_ATTR,
-  REF_CHIP_CLASS,
-  ATTACH_CHIP_CLASS,
-  SESSION_ATTR,
-  SESSION_NAME_ATTR,
-  SESSION_CHIP_CLASS,
-  PROJECT_ATTR,
-  PROJECT_NAME_ATTR,
-  PROJECT_CHIP_CLASS,
   type CmdQueryHit,
   type CmdSigil,
   type CmdSource,
   type PickerSigil,
 } from './draft-editor';
-import { isImageUpload, settledUploads, type StagedFile } from './attach';
+import {
+  buildAttachChip,
+  buildCmdChip as buildCmdChipDom,
+  buildPendingAttachChip,
+  buildProjectChip,
+  buildRefChip,
+  buildSessionChip,
+  chipPad,
+  neighborChar,
+  removeChipWithPad,
+  replacePendingAttachChip,
+  tailGlued,
+} from './draft-chips';
+import { caretRangeAtPoint, useChipDrag } from './use-chip-drag';
+import { settledUploads, type StagedFile } from './attach';
 
 /** 草稿写盘的抖动量：逐键写 sessionStorage 没必要，停手一小拍再写。 */
 const DRAFT_SAVE_MS = 250;
@@ -238,60 +236,11 @@ const insertPasted = (text: string): void => {
   insertNodesUndoably(el, [document.createTextNode(text)], null);
 };
 
-/** 造一枚胶囊：正文 = 服务端算好的表达式，另存路径/类型/行区间供再次编辑。 */
-const buildChip = (ref: string, target: PickTarget): HTMLElement => {
-  const chip = document.createElement('span');
-  chip.setAttribute('contenteditable', 'false');
-  chip.setAttribute(REF_ATTR, ref);
-  chip.setAttribute(REF_PATH_ATTR, target.path);
-  chip.setAttribute(REF_KIND_ATTR, target.kind);
-  if (target.lines) chip.setAttribute(REF_LINES_ATTR, `${target.lines.start}-${target.lines.end}`);
-  chip.className = REF_CHIP_CLASS;
-  chip.textContent = ref;
-  chip.title = ref; // 长路径被截断时，悬停还看得见全文
-  return chip;
-};
+const buildChip = buildRefChip;
 
-/** 造一枚命令胶囊：值 = 命令名（不含 `/`），发出去时还原成 `/name`。
- *  颜色按来源（skill/插件红、官方命令黄）；草稿快照里带着来源就用它，
- *  否则按当下取到的候选表查。 */
 const buildCmdChip = (name: string, source?: CmdSource, sigil?: CmdSigil): HTMLElement => {
   const sig = sigil ?? '/';
-  const src = source ?? commandInfoOf(sig, name)?.source;
-  const chip = document.createElement('span');
-  chip.setAttribute('contenteditable', 'false');
-  chip.setAttribute(CMD_ATTR, name);
-  if (src) chip.setAttribute(CMD_SRC_ATTR, src);
-  if (sig !== '/') chip.setAttribute(CMD_SIG_ATTR, sig);
-  chip.className = cmdChipClass(src);
-  chip.textContent = `${sig}${name}`;
-  return chip;
-};
-
-/** 造一枚会话目标胶囊：值 = 目标会话 id，展示 = 会话名。发送时序列化展开成
- *  `#<名>` 收件人标注（发送仍是本会话的 prompt，模型自己转发）。 */
-const buildSessionChip = (sessionId: string, name: string): HTMLElement => {
-  const chip = document.createElement('span');
-  chip.setAttribute('contenteditable', 'false');
-  chip.setAttribute(SESSION_ATTR, sessionId);
-  chip.setAttribute(SESSION_NAME_ATTR, name);
-  chip.className = SESSION_CHIP_CLASS;
-  chip.textContent = `#${name}`;
-  chip.title = name; // 长名被截断时，悬停还看得见全文
-  return chip;
-};
-
-/** 造一枚项目目标胶囊：值 = 项目 id，展示 = 项目名。纯上下文标注——发送时
- *  序列化成 `#p<id>「项目名」`，模型自己读项目文件，weave 不代做动作。 */
-const buildProjectChip = (projectId: string, name: string): HTMLElement => {
-  const chip = document.createElement('span');
-  chip.setAttribute('contenteditable', 'false');
-  chip.setAttribute(PROJECT_ATTR, projectId);
-  chip.setAttribute(PROJECT_NAME_ATTR, name);
-  chip.className = PROJECT_CHIP_CLASS;
-  chip.textContent = `#${name}`;
-  chip.title = name;
-  return chip;
+  return buildCmdChipDom(name, source ?? commandInfoOf(sig, name)?.source, sigil);
 };
 
 /** 落定引用目标：**多目标**——与 `@` 引用胶囊同构，在触发 `#` 的位置追加一枚，
@@ -320,162 +269,90 @@ const insertProjectTarget = (projectId: string, name: string): void => {
   insertTargetChip(buildProjectChip(projectId, name));
 };
 
-/** 附件占位胶囊：图 = 微缩略图 + 截短名，文件 = 图标 + 截短名。
- *  序列化语义归 draft-editor（文件 → 落盘路径、图片 → 空串），这里只管长相。
- *  入参加快照 part 形状（a/p/n/m）：applyDraftSnapshot 还原与 insertAttach 新建
- *  走同一个构造器，不备两份。拖动载荷由容器级 `onChipDragStart` 委托（execCommand
- *  插回来的节点绑不上监听器，委托对两条来路都生效）。 */
-const buildAttachChip = (part: { a: string; p: string; n: string; m: string }): HTMLElement => {
-  const chip = document.createElement('span');
-  chip.setAttribute('contenteditable', 'false');
-  chip.setAttribute(ATTACH_ATTR, part.a);
-  chip.setAttribute(ATTACH_NAME_ATTR, part.n);
-  chip.setAttribute(ATTACH_PATH_ATTR, part.p);
-  chip.setAttribute(ATTACH_MEDIA_ATTR, part.m);
-  chip.className = ATTACH_CHIP_CLASS;
-  chip.title = part.n; // 长名被截短时，悬停还看得见全文
-  chip.draggable = true; // 拖动调位置（载荷 = 附件 id，drop 时按它找到这枚）
-  if (isImageUpload({ mediaType: part.m })) {
-    const img = document.createElement('img');
-    img.src = `${API_BASE}/images/${part.a}`;
-    img.alt = part.n;
-    img.className = 'h-4 w-4 rounded-sm object-cover';
-    chip.appendChild(img);
-  } else {
-    const icon = document.createElement('span');
-    icon.className = 'font-mono text-9 leading-none';
-    icon.textContent = '⌘';
-    chip.appendChild(icon);
+const pendingChipOf = (el: HTMLElement, key: string): HTMLElement | null => {
+  for (const n of Array.from(el.querySelectorAll(`[${ATTACH_PENDING_ATTR}]`))) {
+    if (n instanceof HTMLElement && n.getAttribute(ATTACH_PENDING_ATTR) === key) return n;
   }
-  const label = document.createElement('span');
-  label.className = 'min-w-0 truncate';
-  label.textContent = part.n.length > 12 ? `${part.n.slice(0, 11)}…` : part.n;
-  chip.appendChild(label);
-  return chip;
+  return null;
 };
 
-/** 在光标处摆一枚附件占位胶囊；框里没有可落的光标（从未聚焦 / 选区在别处）就
- *  贴在最后方。**文件胶囊前后必须是空白**（与引用胶囊同一判据：序列化出来的是
- *  一条路径，粘着字就成了另一段文字）；图片胶囊序列化时自己补行边界（独立成行
- *  是宿主认图的前提），前后不补空格。插入走 `execCommand('insertHTML')`——
- *  粘贴文件后的自动摆入必须留在浏览器撤销栈里，Ctrl+Z 才能整步撤掉（手插节点
- *  那条路没有撤销，undo 会跳过粘贴直接撤更早的打字）；不支持时退回手插。 */
-/** 胶囊前后空格判据（**引用前后必须是空白**——服务端认引用/序列化出的是独立
- *  标注，粘着字就成了另一段文字）：看插入点两侧——文本邻居非空白侧要补；
- *  胶囊邻居也当「粘着」补空格（背靠背两枚胶囊序列化会连串）；开头/换行后不补
- *  前空格，末尾补一记尾空格方便接着敲。 */
-const CHIP_ATTRS_EDGE = [REF_ATTR, CMD_ATTR, ATTACH_ATTR, SESSION_ATTR, PROJECT_ATTR];
-const isChipEdge = (node: Node | null): boolean =>
-  node?.nodeType === 1 &&
-  CHIP_ATTRS_EDGE.some((a) => (node as HTMLElement).getAttribute(a) != null);
+/** 文件选择框打开前的插入点记忆：点按钮会移走焦点，等选完文件再读光标就晚了。 */
+const attachAnchor = useRef<Range | null>(null);
 
-const isTrailingBr = (node: Node | null): boolean =>
-  node?.nodeType === 1 && (node as HTMLElement).tagName === 'BR' && node.parentNode?.lastChild === node;
-
-const edgeChar = (node: Node | null, fromEnd: boolean): string => {
-  if (!node) return '';
-  if (node.nodeType === TEXT_NODE) {
-    const v = node.nodeValue ?? '';
-    if (!v) return '';
-    return fromEnd ? v[v.length - 1]! : v[0]!;
-  }
-  if (node.nodeType !== 1) return '';
-  const el = node as HTMLElement;
-  if (el.tagName === 'BR') return '\n';
-  if (isChipEdge(el)) return 'x';
-  const kids = Array.from(el.childNodes);
-  if (fromEnd) {
-    for (let i = kids.length - 1; i >= 0; i -= 1) {
-      const c = edgeChar(kids[i]!, true);
-      if (c !== '') return c;
-    }
-  } else {
-    for (const kid of kids) {
-      if (isTrailingBr(kid)) continue;
-      const c = edgeChar(kid, false);
-      if (c !== '') return c;
-    }
-  }
-  return '';
-};
-
-const neighborChar = (range: Range | null, dir: 'prev' | 'next'): string => {
-  if (!range) return '';
-  const c = range.startContainer;
-  const off = range.startOffset;
-  if (c.nodeType === TEXT_NODE) {
-    const v = c.nodeValue ?? '';
-    if (dir === 'prev') {
-      if (off > 0) return v[off - 1] ?? '';
-      let sib = c.previousSibling;
-      while (sib) {
-        const ch = edgeChar(sib, true);
-        if (ch !== '') return ch;
-        sib = sib.previousSibling;
-      }
-      return '';
-    }
-    if (off < v.length) return v[off] ?? '';
-    let sib = c.nextSibling;
-    while (sib) {
-      if (!isTrailingBr(sib)) {
-        const ch = edgeChar(sib, false);
-        if (ch !== '') return ch;
-      }
-      sib = sib.nextSibling;
-    }
-    return '';
-  }
-  const kids = c.childNodes;
-  if (dir === 'prev') {
-    for (let i = Math.min(off, kids.length) - 1; i >= 0; i -= 1) {
-      const ch = edgeChar(kids[i]!, true);
-      if (ch !== '') return ch;
-    }
-    return '';
-  }
-  for (let i = Math.max(0, off); i < kids.length; i += 1) {
-    const kid = kids[i]!;
-    if (isTrailingBr(kid)) continue;
-    const ch = edgeChar(kid, false);
-    if (ch !== '') return ch;
-  }
-  return '';
-};
-
-const chipPad = (range: Range | null): [Node[], Node[]] => {
-  const prev = neighborChar(range, 'prev');
-  const next = neighborChar(range, 'next');
-  const lead = prev !== '' && !/\s/.test(prev);
-  const trail = next === '' || !/\s/.test(next);
-  return [lead ? [document.createTextNode(' ')] : [], trail ? [document.createTextNode(' ')] : []];
-};
-
-/** 末尾追加时的「粘着」判据：最后一个子节点是非空白文本或胶囊（BR = 已换行不补）。 */
-const tailGlued = (el: HTMLDivElement): boolean => {
-  const last = el.lastChild;
-  if (last == null) return false;
-  return last.nodeType === TEXT_NODE
-    ? !/\s$/.test(last.nodeValue ?? '')
-    : (last as HTMLElement).tagName !== 'BR';
-};
-
-const insertAttach = (upload: UploadFile): void => {
+const captureAttachAnchor = (): void => {
   const el = draftRef.current;
-  if (!el) return;
-  const chip = buildAttachChip({ a: upload.id, p: upload.path ?? '', n: upload.name, m: upload.mediaType });
-  if (caretInDraft(el) == null && atRange.current == null) {
-    // 末尾追加：收尾粘着（非空白文本/胶囊）先补一个空格；BR 收尾 = 已换行不补
+  const range = el ? caretInDraft(el) : null;
+  attachAnchor.current = range ? range.cloneRange() : null;
+};
+
+const clearAttachAnchor = (): void => {
+  attachAnchor.current = null;
+};
+
+const currentCaretRange = (): Range | null => {
+  const el = draftRef.current;
+  const range = el ? caretInDraft(el) : null;
+  return range ? range.cloneRange() : null;
+};
+
+const anchorAtPoint = (x: number, y: number): Range | null => {
+  const el = draftRef.current;
+  return el ? caretRangeAtPoint(el, x, y) : null;
+};
+
+/** 选文件当下就落一枚「上传中」占位胶囊：后续打字不挪位置，落盘时原地换正式胶囊。 */
+const insertPendingAttach = (key: string, name: string, anchor?: Range | null): Range | null => {
+  const el = draftRef.current;
+  if (!el) return null;
+  const chip = buildPendingAttachChip(key, name);
+  let saved: Range | null = null;
+  if (anchor === undefined) {
+    saved = attachAnchor.current;
+    attachAnchor.current = null;
+    if (saved && !el.contains(saved.startContainer)) saved = null;
+    if (!saved) {
+      const live = caretInDraft(el);
+      saved = live ? live.cloneRange() : null;
+    }
+  } else if (anchor && el.contains(anchor.startContainer)) {
+    saved = anchor.cloneRange();
+  }
+  if (!saved) {
     if (tailGlued(el)) el.appendChild(document.createTextNode(' '));
     el.appendChild(chip);
     el.appendChild(document.createTextNode(' '));
+    const end = document.createRange();
+    end.setStart(el, el.childNodes.length);
+    end.collapse(true);
     setDraft(serializeDraft(el));
-    return;
+    return end;
   }
-  const saved = atRange.current;
-  atRange.current = null;
-  const [lead, trail] = chipPad(caretInDraft(el) ?? saved);
+  const [lead, trail] = chipPad(saved);
   insertNodesUndoably(el, [...lead, chip, ...trail], saved);
+  const sel = window.getSelection();
+  if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+    return sel.getRangeAt(0).cloneRange();
+  }
+  return null;
+};
+
+const completeAttachChip = (key: string, upload: UploadFile): boolean => {
+  const el = draftRef.current;
+  if (!el) return false;
+  const pending = pendingChipOf(el, key);
+  if (!pending) return false;
+  replacePendingAttachChip(pending, upload);
+  setDraft(serializeDraft(el));
+  return true;
+};
+
+const removePendingAttach = (key: string): void => {
+  const el = draftRef.current;
+  if (!el) return;
+  const pending = pendingChipOf(el, key);
+  if (!pending) return;
+  removeChipWithPad(pending);
+  setDraft(serializeDraft(el));
 };
 
 /** 光标前是不是正在敲一条命令（空白后的 `/word` 或 `$word`）：是就把触发符、
@@ -546,6 +423,7 @@ const draftRestored = useRef<string | null>(null);
 useEffect(() => {
   if (draftRestored.current === sessionId) return;
   draftRestored.current = sessionId;
+  attachAnchor.current = null;
   const el = draftRef.current;
   const snap = readDraftSnapshot(sessionId);
   if (!el || !snap) return;
@@ -760,73 +638,29 @@ const closeSessionPicker = (): void => {
 /** 整段写回（出队编辑 / 发走清空）：DOM 与镜像一起换。胶囊在这里退化回
  *  表达式原文——那是它本来就等于的东西，再拼回去也不能保证还是同一枚。 */
 const setDraftText = (text: string): void => {
+  attachAnchor.current = null;
   const el = draftRef.current;
   if (el) el.textContent = text;
   setDraft(text);
 };
 
-/** 拖动落点记账（dragover 实时更新；drop 消费）。 */
-const dropBefore = useRef<Node | null>(null);
+const chipDrag = useChipDrag({ draftRef, setDraft });
 
-/** 附件胶囊的拖动起点（容器级委托）：载荷 = 附件 id。execCommand 插回来的胶囊
- *  绑不上逐节点监听器，委托对「新建」与「undo 还原」两条来路都生效。 */
-const onChipDragStart = (e: ReactDragEvent): void => {
-  const chip = (e.target as HTMLElement).closest?.(`[${ATTACH_ATTR}]`);
-  if (!(chip instanceof HTMLElement)) return;
-  e.dataTransfer.setData('text/plain', chip.getAttribute(ATTACH_ATTR) ?? '');
-  e.dataTransfer.effectAllowed = 'move';
-};
-
-/** 拖动经过：算落点（指针在胶囊左半 = 落它前面，右半 = 落它后面）。
- *  只接「文本载荷」的拖动（胶囊自己的 dragstart 设 text/plain）；文件拖放
- *  （types 含 Files）不接——那是面板层 stageFiles 的事。 */
-const onChipDragOver = (e: ReactDragEvent): void => {
-  const el = draftRef.current;
-  if (!el) return;
-  if (e.dataTransfer.types.includes('Files')) return;
-  const chip = (e.target as HTMLElement).closest?.(`[${ATTACH_ATTR}],[${REF_ATTR}],[${CMD_ATTR}]`);
-  if (!chip) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = 'move';
-  const rect = (chip as HTMLElement).getBoundingClientRect();
-  dropBefore.current = e.clientX < rect.left + rect.width / 2 ? chip : chip.nextSibling;
-};
-
-/** 松手：把拖着的胶囊挪到落点（同一枚是移动不是复制），镜像同步。
- *  拖动载荷 = 附件 id（只有附件胶囊可拖；引用/命令胶囊路过时也接，但
- *  找不到对应节点就收手）。 */
-const onChipDrop = (e: ReactDragEvent): void => {
-  const el = draftRef.current;
-  if (!el) return;
-  if (e.dataTransfer.types.includes('Files')) return;
-  const id = e.dataTransfer.getData('text/plain');
-  const node = id ? el.querySelector(`[${ATTACH_ATTR}="${CSS.escape(id)}"]`) : null;
-  if (!(node instanceof HTMLElement)) return;
-  e.preventDefault();
-  const anchor = (e.target as HTMLElement).closest?.(`[${ATTACH_ATTR}],[${REF_ATTR}],[${CMD_ATTR}]`);
-  const target = dropBefore.current ?? (anchor instanceof HTMLElement ? anchor.nextSibling : null);
-  el.insertBefore(node, target);
-  dropBefore.current = null;
-  setDraft(serializeDraft(el));
-};
-
-/** 拖动收尾：落点记账清掉。 */
-const onChipDragEnd = (): void => {
-  dropBefore.current = null;
-};
   return {
     draft, setDraft,
     draftRef, atRange,
     cmdMenu, setCmdMenu,
     sessionPickerOpen, setSessionPickerOpen,
     caretInDraft, insertNodes, insertText, insertNewline,
-    buildChip, buildCmdChip, buildAttachChip, insertAttach,
+    buildChip, buildCmdChip, buildAttachChip,
     syncCmdMenu, insertCommand, cmdMatches,
     insertRefs, insertRichText,
     closePicker, openChip, maybeOpenPicker,
     buildSessionChip, insertSessionTarget, maybeOpenSessionPicker, closeSessionPicker,
     buildProjectChip, insertProjectTarget,
-    onChipDragOver, onChipDrop, onChipDragEnd, onChipDragStart,
+    chipDrag,
+    insertPendingAttach, completeAttachChip, removePendingAttach,
+    captureAttachAnchor, clearAttachAnchor, currentCaretRange, anchorAtPoint,
     setDraftText,
   };
 }

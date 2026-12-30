@@ -15,6 +15,7 @@ import {
   StagedRow,
   StagedTile,
   isImageUpload,
+  type StageFiles,
   type StagedFile,
 } from './attach';
 
@@ -26,6 +27,7 @@ export function ConvComposerControls({
   attachKinds,
   staged,
   stageFiles,
+  captureAttachAnchor,
   unstage,
   setLightbox,
   setPicker,
@@ -50,7 +52,8 @@ export function ConvComposerControls({
   capability: MessagingCapability;
   attachKinds: string[];
   staged: StagedFile[];
-  stageFiles: (files: FileList | File[]) => void;
+  stageFiles: StageFiles;
+  captureAttachAnchor: () => void;
   unstage: (item: StagedFile) => void;
   setLightbox: (file: UploadFile | null) => void;
   setPicker: (picker: { chip: HTMLElement | null; initial?: PickTarget } | null) => void;
@@ -122,6 +125,10 @@ export function ConvComposerControls({
             type="button"
             disabled={!attachKinds.includes('image') || staged.length >= ATTACH_MAX_COUNT}
             aria-label={t('tasks.msgAttachImage')}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              captureAttachAnchor();
+            }}
             onClick={() => imageFileRef.current?.click()}
             className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
           >
@@ -141,6 +148,10 @@ export function ConvComposerControls({
             type="button"
             disabled={!attachKinds.includes('file') || staged.length >= ATTACH_MAX_COUNT || fileUploading}
             aria-label={t('tasks.msgAttachFile')}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              captureAttachAnchor();
+            }}
             onClick={() => fileRef.current?.click()}
             className="inline-flex shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-0.5 text-11 text-neutral-300 transition-colors hover:border-blue-500/40 hover:text-blue-300 disabled:opacity-40 max-lg:h-6 max-lg:w-6 max-lg:justify-center max-lg:px-0"
           >

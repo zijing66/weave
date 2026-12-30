@@ -7,12 +7,14 @@ import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ATTACH_ATTR, serializeDraft } from './draft-editor';
+import { removeChipWithPad } from './draft-chips';
 import {
   ATTACH_MAX_COUNT,
   FILE_MAX_BYTES,
   IMAGE_MAX_BYTES,
   IMAGE_TYPES,
   isImageFile,
+  type StageFiles,
   type StagedFile,
 } from './attach';
 import { removableOf } from './conv-model';
@@ -36,8 +38,11 @@ export function useConvQueue(deps: {
   draftRef: RefObject<HTMLDivElement | null>;
   setDraft: (text: string) => void;
   setDraftText: (text: string) => void;
-  /** 摆占位胶囊（上传成功后自动摆入光标处；无光标贴末尾）。 */
-  insertAttach: (upload: UploadFile) => void;
+  /** 选文件当下在原位置摆「上传中」占位胶囊（上传完成原地换正式胶囊）。 */
+  insertPendingAttach: (key: string, name: string, anchor?: Range | null) => Range | null;
+  /** 上传落盘：原地替换占位胶囊；占位已被删返回 false（按取消处理）。 */
+  completeAttachChip: (key: string, upload: UploadFile) => boolean;
+  removePendingAttach: (key: string) => void;
   /** 自己发的必然要看一眼：发送成功把贴底意图置回。 */
   stick: MutableRefObject<boolean>;
   fb: ActionFeedback;
@@ -49,7 +54,7 @@ export function useConvQueue(deps: {
   /** 队尾那条还没送出去的（出队按钮只给它）。 */
   newestQueuedId: string | undefined;
 }) {
-  const { sessionId, attachKinds, promptLimits, staged, setStaged, draftRef, setDraft, setDraftText, insertAttach, stick, fb, t, show, refreshMessages, setMessages, newestQueuedId } = deps;
+  const { sessionId, attachKinds, promptLimits, staged, setStaged, draftRef, setDraft, setDraftText, insertPendingAttach, completeAttachChip, removePendingAttach, stick, fb, t, show, refreshMessages, setMessages, newestQueuedId } = deps;
 
   // 引用拉起：服务端真判死才发这一帧（拉最长 15s），把本会话最后一条本地乐观行
   // 改显「拉起会话中」——不必干等 POST 返回，也不会在目标活着时误报。
@@ -87,14 +92,16 @@ export function useConvQueue(deps: {
   const sendSeq = useRef(0);
 
 /** 选文件（文件选择器 / 粘贴 / 拖放三个入口共用）：类型与大小就地挡，
- *  上传进度画在自己的图标上，失败也挂在那一格（不弹窗、不吞）。 */
-const stageFiles = (files: FileList | File[]): void => {
+ *  上传进度画在自己的图标上，失败也挂在那一格（不弹窗、不吞）。占位胶囊在
+ *  选文件当下就摆进正文——之后继续打字不会把上传完成的附件插错位置。 */
+const stageFiles: StageFiles = (files, placement): void => {
   const list = Array.from(files);
   if (list.length === 0) return;
   const kinds = attachKinds;
   // 上限按「本次已收 + 现有」算：`setStaged` 的 updater 是下一拍才跑的，
   // 靠它回填一个 accepted 标志会读到旧值（连选多个时全被拒或全被收）
   let room = Math.max(0, ATTACH_MAX_COUNT - staged.length);
+  let anchor: Range | null | undefined = placement;
   for (const f of list) {
     const image = isImageFile(f);
     if (image ? !kinds.includes('image') : !kinds.includes('file')) {
@@ -115,11 +122,14 @@ const stageFiles = (files: FileList | File[]): void => {
     }
     room--;
     const key = `${f.name}:${f.size}:${f.lastModified}:${++stagedSeq.current}`;
+    const name = f.name || 'file';
+    const after = insertPendingAttach(key, name, anchor);
+    if (after) anchor = after;
     setStaged((s) => [
       ...s,
       {
         key,
-        name: f.name || 'file',
+        name,
         mediaType: f.type || 'application/octet-stream',
         size: f.size,
         progress: 0,
@@ -133,16 +143,23 @@ const stageFiles = (files: FileList | File[]): void => {
       setStaged((s) => s.map((x) => (x.key === key ? { ...x, ...next } : x)));
     void uploadFileWithProgress(f, (ratio) => patch({ progress: ratio }), { signal: ctl.signal })
       .then((upload) => {
+        if (ctl.signal.aborted) {
+          void api.removeUploads([upload.id]).catch(() => undefined);
+          return;
+        }
+        if (!completeAttachChip(key, upload)) {
+          void api.removeUploads([upload.id]).catch(() => undefined);
+          setStaged((s) => s.filter((x) => x.key !== key));
+          return;
+        }
         patch({ state: 'done', progress: 1, upload });
-        // 落盘即自动摆入正文（光标处；无光标贴末尾）——占位是默认形态，
-        // 角标留给取出/重摆，不用每次手点
-        insertAttach(upload);
       })
       .catch((e: unknown) => {
         if (e instanceof DOMException && e.name === 'AbortError') {
           setStaged((s) => s.filter((x) => x.key !== key));
           return;
         }
+        removePendingAttach(key);
         patch({ state: 'error', error: errorText(e) });
       })
       .finally(() => uploadAborters.current.delete(key));
@@ -156,17 +173,12 @@ const stageFiles = (files: FileList | File[]): void => {
 const unstage = (item: StagedFile): void => {
   uploadAborters.current.get(item.key)?.abort();
   if (item.state === 'uploading' && item.file) discardUpload(item.file);
+  if (!item.upload) removePendingAttach(item.key);
   if (item.upload) {
     const el = draftRef.current;
     const chip = el?.querySelector(`[${ATTACH_ATTR}="${CSS.escape(item.upload.id)}"]`);
     if (el && chip instanceof HTMLElement) {
-      const eat = (n: ChildNode | null): ChildNode | null =>
-        n?.nodeType === 3 && (n.nodeValue ?? '') === ' ' ? n : null;
-      const lead = eat(chip.previousSibling);
-      const trail = eat(chip.nextSibling);
-      chip.remove();
-      lead?.remove();
-      trail?.remove();
+      removeChipWithPad(chip);
       setDraft(serializeDraft(el));
     }
   }

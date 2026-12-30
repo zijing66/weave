@@ -2,7 +2,7 @@ import { useCallback, type RefObject } from 'react';
 import { api } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { TFunc } from '@/i18n/t';
-import { isRewindCommand, serializeDraft, ATTACH_ATTR } from './draft-editor';
+import { ATTACH_ATTR, ATTACH_PENDING_ATTR, isRewindCommand, serializeDraft } from './draft-editor';
 import type { StagedFile } from './attach';
 
 /** ESC 键帽点完歇几秒：连点会连发好几记（宿主的 ESC 后面接 rewind，连发会把
@@ -101,7 +101,16 @@ export function useConvActions(deps: {
     const ids = new Set(
       Array.from(el.querySelectorAll(`[${ATTACH_ATTR}]`)).map((n) => n.getAttribute(ATTACH_ATTR) ?? ''),
     );
+    const pending = new Set(
+      Array.from(el.querySelectorAll(`[${ATTACH_PENDING_ATTR}]`)).map(
+        (n) => n.getAttribute(ATTACH_PENDING_ATTR) ?? '',
+      ),
+    );
     for (const s of staged) {
+      if (s.state === 'uploading') {
+        if (!pending.has(s.key)) unstage(s);
+        continue;
+      }
       if (s.state === 'done' && s.upload && !ids.has(s.upload.id)) unstage(s);
     }
   };

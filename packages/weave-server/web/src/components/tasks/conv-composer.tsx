@@ -9,7 +9,7 @@ import type { ActionFeedback, ActionState } from '@/lib/action-feedback';
 import type { ComboboxOption } from '@/components/ui/combobox';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { attachedFilesFrom, type StagedFile } from './attach';
+import { attachedFilesFrom, type StageFiles, type StagedFile } from './attach';
 import type { PickTarget } from './FilePicker';
 import {
   ATTACH_ATTR,
@@ -81,7 +81,7 @@ export function ConvComposer({
   asking: boolean;
   attachKinds: string[];
   staged: StagedFile[];
-  stageFiles: (files: FileList | File[]) => void;
+  stageFiles: StageFiles;
   unstage: (item: StagedFile) => void;
   setLightbox: (file: UploadFile | null) => void;
   setPicker: (picker: { chip: HTMLElement | null; initial?: PickTarget } | null) => void;
@@ -123,7 +123,11 @@ export function ConvComposer({
   onPressEnter: () => void;
 }) {
   const t = useT();
-  const { draft, draftRef, cmdMenu, setCmdMenu, cmdMatches, insertCommand, insertText, insertNewline, maybeOpenPicker, maybeOpenSessionPicker, setDraft, syncCmdMenu, openChip, onChipDragOver, onChipDrop, onChipDragEnd, onChipDragStart } = editor;
+  const {
+    draft, draftRef, cmdMenu, setCmdMenu, cmdMatches, insertCommand, insertText, insertNewline,
+    maybeOpenPicker, maybeOpenSessionPicker, setDraft, syncCmdMenu, openChip, chipDrag,
+    captureAttachAnchor, clearAttachAnchor, currentCaretRange,
+  } = editor;
   /** 草稿此刻的命令形态（`!` bash 模式 / `/` 命令）：输入框据此换色——这些形态
    *  宿主自己执行、不当作 prompt 提交，发出去之前就该看得出来（claude 同款）。 */
   const draftMode = useMemo(() => commandModeOf(draft, inputModes), [draft, inputModes]);
@@ -162,6 +166,7 @@ export function ConvComposer({
         attachKinds={attachKinds}
         staged={staged}
         stageFiles={stageFiles}
+        captureAttachAnchor={captureAttachAnchor}
         unstage={unstage}
         setLightbox={setLightbox}
         setPicker={setPicker}
@@ -191,7 +196,7 @@ export function ConvComposer({
             textarea 里塞不了元素。高度仍按行数算（顶边可拖），换行靠自己
             插——浏览器 Enter 那套会给出 `<div>`，序列化就不干净了。 */}
         <div className="relative min-w-0 flex-1 max-lg:basis-full">
-          {draft === '' && (
+          {draft === '' && !staged.some((s) => s.state === 'uploading') && (
             /* 触发符提示拼在文案尾部，窄屏一行摆不下 ⇒ 移动端两行封顶换行
                （line-clamp 自带省略号，真机字号/缩放偏大需要第三行时不会
                被半行裁掉——truncate 的 overflow:hidden 是整行隐藏无示警），
@@ -250,7 +255,10 @@ export function ConvComposer({
             contentEditable={!asking}
             tabIndex={asking ? -1 : undefined}
             suppressContentEditableWarning
+            onMouseDown={() => clearAttachAnchor()}
+            onPointerDown={chipDrag.onPointerDown}
             onInput={(e) => {
+              clearAttachAnchor();
               if (maybeOpenPicker(e.currentTarget, e.nativeEvent as InputEvent)) return;
               if (maybeOpenSessionPicker(e.currentTarget, e.nativeEvent as InputEvent)) return;
               setDraft(serializeDraft(e.currentTarget));
@@ -258,6 +266,7 @@ export function ConvComposer({
               reconcilePlaced(e.currentTarget);
             }}
             onClick={(e) => {
+              if (chipDrag.consumeDragClick()) return;
               // 点胶囊：引用 = 改这枚引用；附件占位 = 开大图预览
               // （胶囊是原子块，点它不会落光标）
               const target = e.target as HTMLElement | null;
@@ -274,6 +283,7 @@ export function ConvComposer({
               }
             }}
             onKeyDown={(e) => {
+              clearAttachAnchor();
               // 输入法组字中的 Enter 是「确认候选词」，不是发送
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               // `/` 菜单开着时键盘归它：上下选、Enter/Tab 落定、ESC 收起
@@ -330,7 +340,7 @@ export function ConvComposer({
               const files = attachedFilesFrom(e.clipboardData);
               if (files.length > 0) {
                 e.preventDefault();
-                stageFiles(files);
+                stageFiles(files, currentCaretRange());
                 return;
               }
               // 一律走纯文本：粘进来的 HTML 会把样式和结构一起带进 DOM，
@@ -342,10 +352,6 @@ export function ConvComposer({
                 editor.insertRichText(text);
               }
             }}
-            onDragOver={onChipDragOver}
-            onDrop={onChipDrop}
-            onDragEnd={onChipDragEnd}
-            onDragStart={onChipDragStart}
             style={{ height: `calc(${inputRows * INPUT_ROW_PX}px + 0.75rem)` }}
             className={cn(
               'w-full overflow-y-auto overscroll-contain whitespace-pre-wrap break-words rounded border bg-neutral-950 px-2 py-1.5 text-xs leading-4 text-neutral-100 focus:outline-none',
@@ -353,6 +359,11 @@ export function ConvComposer({
                 ? commandModeClass(draftMode)
                 : 'border-edge/[0.1] focus:border-blue-500/40',
             )}
+          />
+          <div
+            ref={chipDrag.indicatorRef}
+            style={{ display: 'none' }}
+            className="pointer-events-none absolute z-20 w-0.5 rounded-full bg-blue-400 shadow-[0_0_0_1px_rgba(59,130,246,0.25)]"
           />
         </div>
       </div>
@@ -363,6 +374,7 @@ export function ConvComposer({
         onQuote={onQuote}
         draft={draft}
         onClearDraft={() => {
+          clearAttachAnchor();
           const el = draftRef.current;
           if (el) el.textContent = '';
           setDraft('');
