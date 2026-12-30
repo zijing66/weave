@@ -5579,7 +5579,7 @@ describe('rewindRevert 判活前置闸（claude --bg 的 copy 副作用发生在
     );
     const res = await deliverer.rewindRevert(SESSION_ID, 'turn-1');
     expect(res).toMatchObject({ ok: false, status: 409 });
-    expect((res as { error: string }).error).toContain('会话正在运行');
+    expect((res as { error: string }).error).toContain('会话实例仍在线');
     expect(calls).toEqual([]);
     db.close();
   });
@@ -5595,7 +5595,7 @@ describe('rewindRevert 判活前置闸（claude --bg 的 copy 副作用发生在
     );
     const res = await deliverer.rewindRevert(SESSION_ID, 'turn-1');
     expect(res).toMatchObject({ ok: false, status: 409 });
-    expect((res as { error: string }).error).toContain('状态未知');
+    expect((res as { error: string }).error).toContain('会话状态未知');
     expect(calls).toEqual([]);
     db.close();
   });

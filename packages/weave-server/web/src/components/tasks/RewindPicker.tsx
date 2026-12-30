@@ -55,50 +55,39 @@ export function RewindPicker({
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [itemCount]);
 
-  /** 面板路径（读屏打键）：direct 不可用时的兜底，也是代码档（claude）唯一入口。 */
-  const openPanel = useCallback((): void => {
-    api.rewindOpen(sessionId).then(
-      (view) => {
-        setPhase({ kind: 'ready', view, preparing: false });
-      },
-      async (e: unknown) => {
-        // 面板开不了 → 回落转录驱动的回退点清单，选中直接 revert。
-        const msg = errorText(e);
-        try {
-          const r = await api.rewindPoints(sessionId);
-          if (r.supported && r.points && r.points.length > 0) {
-            setPhase({ kind: 'direct', points: r.points });
-            return;
+  /** 面板路径（读屏打键）：活会话的唯一正路（原会话进程还活着时 --bg 会另起副本，
+   *  保不住原 id）；开不了面板的 harness（codex）才回落转录驱动的直接回退。 */
+  const openPanel = useCallback(
+    (fallbackToDirect = false): void => {
+      api.rewindOpen(sessionId).then(
+        (view) => {
+          setPhase({ kind: 'ready', view, preparing: false });
+        },
+        async (e: unknown) => {
+          const msg = errorText(e);
+          if (fallbackToDirect) {
+            try {
+              const r = await api.rewindPoints(sessionId);
+              if (r.supported && r.points && r.points.length > 0) {
+                setPhase({ kind: 'direct', points: r.points });
+                return;
+              }
+            } catch {
+              /* points 也拿不到：报 open 的原始错误 */
+            }
           }
-        } catch {
-          /* points 也拿不到：报 open 的原始错误 */
-        }
-        setPhase({ kind: 'error', message: msg });
-      },
-    );
-  }, [sessionId]);
+          setPhase({ kind: 'error', message: msg });
+        },
+      );
+    },
+    [sessionId],
+  );
 
   useEffect(() => {
-    let alive = true;
-    // direct 优先：回退点清单转录驱动、执行键在手（结构化通道，零读屏）。
-    // points 拿不到 / 为空 → 回落宿主面板。
-    api.rewindPoints(sessionId).then(
-      (r) => {
-        if (!alive) return;
-        if (r.supported && r.points && r.points.length > 0) {
-          setPhase({ kind: 'direct', points: r.points });
-          return;
-        }
-        openPanel();
-      },
-      () => {
-        if (alive) openPanel();
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [sessionId, openPanel]);
+    // 面板优先：claude 的回退必然发生在活会话上，直接 --bg 会另起副本；
+    // 只有没有面板通道的 harness 才回落到直接回退点清单。
+    openPanel(true);
+  }, [openPanel]);
 
   /** 关窗：撤掉宿主面板（已提交则不用管）。服务端 cancel 会读屏打 Esc、一直打
    *  到屏上面板消失——等它落定再拆弹窗，按钮 loading 兜住这段（最长几秒）。 */
@@ -247,7 +236,7 @@ export function RewindPicker({
               disabled={closing}
               onClick={() => {
                 setPhase({ kind: 'opening' });
-                openPanel();
+                openPanel(false);
               }}
               className="inline-flex items-center gap-1 rounded border border-edge/[0.1] px-2 py-1 text-11 text-neutral-400 transition-colors hover:border-edge/20 hover:text-neutral-200 disabled:opacity-50"
             >

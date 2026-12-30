@@ -1,10 +1,9 @@
-import { useEffect, useState, type MutableRefObject, type ReactElement } from 'react';
+import { useEffect, useMemo, useState, type MutableRefObject, type ReactElement } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import rehypeHighlight from 'rehype-highlight';
 import { ArrowLeft, ChevronDown, ChevronRight, Eye, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, History, Info, Maximize2, Minimize2, Presentation, Search } from 'lucide-react';
-import { api, type SessionArtifact, type SessionArtifactEvent } from '@/lib/api';
+import { API_BASE, api, type SessionArtifact, type SessionArtifactEvent } from '@/lib/api';
+import { resolveDocRelative } from '@/lib/markdown-path';
+import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
 import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
@@ -136,6 +135,21 @@ function ArtifactPreview({ sessionId, artifact }: { sessionId: string; artifact:
     staleTime: 30_000,
     retry: false,
   });
+  const mdResolve = useMemo(() => {
+    const fileUrl = (path: string): string =>
+      `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`;
+    return {
+      image: (src: string): string => {
+        const resolved = resolveDocRelative(artifact.path, src, { root: 'absolute' });
+        return resolved ? fileUrl(resolved.path) : src;
+      },
+      link: (href: string): { href: string } | null => {
+        const resolved = resolveDocRelative(artifact.path, href, { root: 'absolute' });
+        if (!resolved) return null;
+        return { href: `${fileUrl(resolved.path)}${resolved.hash}` };
+      },
+    };
+  }, [artifact.path, sessionId]);
   if (artifact.status === 'archived') {
     return <p className="p-4 text-11 text-neutral-500">{t('tasks.outputsArchivedHint')}</p>;
   }
@@ -150,11 +164,7 @@ function ArtifactPreview({ sessionId, artifact }: { sessionId: string; artifact:
     if (textQuery.error) return <p className="p-4 text-11 text-rose-300">{t('tasks.outputsPreviewFailed')}</p>;
     return (
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <div className="prose prose-invert prose-sm max-w-none [&_pre]:whitespace-pre-wrap [&_pre]:overflow-x-hidden [&_a]:break-all [&_code]:break-words [&_code]:whitespace-pre-wrap">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
-            {textQuery.data ?? ''}
-          </ReactMarkdown>
-        </div>
+        <AssistantMarkdown text={textQuery.data ?? ''} resolve={mdResolve} />
       </div>
     );
   }

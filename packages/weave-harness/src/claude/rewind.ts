@@ -383,7 +383,7 @@ export function createClaudeRevert(deps: { exec?: PluginExecutor } = {}) {
     );
     // copy 告示在 stderr（2.1.337 实测），成功标记在 stdout——两流合看
     if (`${stdout}\n${stderr}`.includes(BG_COPY_MARK)) {
-      throw new Error('会话正在运行——请先停掉正在跑的实例再回退');
+      throw new Error('会话实例仍在线——宿主另起了副本，原会话未变更；请改用宿主面板回退');
     }
     if (!BG_OK_RE.test(stdout)) {
       throw new Error(`回退没有生效：${stdout.trim().slice(0, 200) || '宿主无输出'}`);

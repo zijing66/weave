@@ -4,6 +4,8 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-30
 
+- **claude 回退改面板优先（2026-12-30，用户「rewind 必然有活实例，错误路线不要再走了」）**：实测 ESC 中断后会话状态为「已中断」（`interruptedAt` 晚于 `lastSeenAt`，`interrupt` 返回 `confirmed:true`），但 claude TUI 进程仍在（`pidAlive:true`、`liveInstances:1`、`turnOpen:true`）。旧的 direct 优先路径先打 `/rewind/points` → `/rewind/revert`，`session-controls.ts` 按 `pidAliveOf` 判活直接 409，且错误文案误写「会话正在运行」（实际只是实例仍在线）。根因是 `claude --bg --resume --resume-session-at` 在原实例活着时宿主会另起副本 fork 新 id，所以活会话本来就不能走直退。定案：`RewindPicker` 改为**先 `rewind/open` 走宿主面板（读屏打键，活会话保原 id 的正路）**，只有开不了面板的 harness（codex）/面板不可用才回落 `rewind/points` + direct；`rewindRevert` 判活前置闸保留但报错改为「会话实例仍在线（已中断或空闲也一样）——请改用宿主面板回退…」/「会话状态未知…」。验证：web/server/harness tsc、message-deliverer rewindRevert 3 例与 claude rewind 用例通过。
+
 - **SQLite 主线程阻塞面复查（2026-12-30，用户「根治了吗？检查一遍」）**：架构库全链路已迁出主线程：`schema-migrate` / `wal-trim` / `storage-maintenance` / query / build / freshness 全在 worker；`openEntry` 主线程只剩只读 `user_version` 探测、小查询与 `ensureBaselineWorkspace/reconcileProjectWorkspaces`；补上 `analysis-cache.sqlite` 的 `trimWalIfNeeded` 守卫（此前只 proteger 主 `architecture.sqlite`）。其余 SQLite 现状：主库 `openDatabase` 仍在 listen 前主线程同步执行迁移（`backupIfMigrating` 在版本落后时做 `quick_check + VACUUM INTO` 全库副本，以及未来新增索引/大表迁移可能秒到分钟级；当前启动 `openDatabase` ~1s）；清理类同步删除（`DELETE FROM hook_events WHERE session_id/project_id`）在主线程；transcript-store 写入走 ingest worker、默认 autocheckpoint + `journal_size_limit=64MB`；fingerprint 为 DELETE 回滚日志非 WAL。另发现非 SQLite 同类项：harness 多个旧转录扫描器（narration / activity / rewind / commands / recap / prompt-origins / widgets）仍用同步 `readNewLines*` / `readIncremental`，首次打开 150MB+ 会话时可能秒级阻塞主线程（artifacts 的检索路已改异步分块）；列为下一批收敛项。
 
 

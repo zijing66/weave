@@ -514,7 +514,7 @@ describe('CLAUDE_REWIND.revert（--bg 原地回退，保原 id）', () => {
     });
     await expect(
       revert({ sessionId: 's1', point: { index: 0, text: '', at: '', turnId: 'uuid-1' } }),
-    ).rejects.toThrow('会话正在运行');
+    ).rejects.toThrow('会话实例仍在线');
   });
 
   it('无执行键 → 拒绝', async () => {
