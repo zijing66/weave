@@ -524,6 +524,21 @@ describe('filterThread', () => {
     expect(thread).toHaveLength(3);
   });
 
+  it('⑥ 文字筛选大小写不敏感、和角色过滤叠加；工具调用过程卡不入聊天正文', () => {
+    const mixed: ConvEntry[] = [
+      ...thread,
+      { key: 'n1', role: 'assistant', at: at(4), text: '中间 keyword Narration 正文', narration: true },
+      { key: 't1', role: 'assistant', at: at(5), text: 'tool keyword', narration: true, live: true, toolCall: true },
+      { key: 't2', role: 'assistant', at: at(6), text: 'tool keyword', narration: true, live: true, toolCall: true, toolFailed: true },
+      { key: 'c1', role: 'user', at: at(7), text: '/compact', commandOutput: 'Compacted KEYWORD output' },
+      { key: 'a1', role: 'user', at: at(8), text: '看附件', attachments: [{ id: 'u1', name: 'Report-Final.pdf', mediaType: 'application/pdf' }] },
+    ];
+    expect(filterThread(mixed, 'all', 'keyword').map((e) => e.key)).toEqual(['n1', 'c1']);
+    expect(filterThread(mixed, 'assistant', 'NARRATION').map((e) => e.key)).toEqual(['n1']);
+    expect(filterThread(mixed, 'all', 'report-final').map((e) => e.key)).toEqual(['a1']);
+    expect(filterThread(mixed, 'all', '   ').map((e) => e.key)).toEqual(mixed.map((e) => e.key));
+  });
+
   it('④ 压缩分隔只在「全部」里露面（它不是谁发的）', () => {
     const withDivider: ConvEntry[] = [
       ...thread,

@@ -59,6 +59,7 @@ export const tipsZh = {
   'tips.conv.20': '触屏上长按气泡也能进多选，批量复制或分享',
   'tips.conv.21': '多选气泡后可整段导出为 HTML 或 Markdown 文件',
   'tips.conv.22': '回复里的可视化快照会随模型更新自动刷新，可展开全屏细看',
+  'tips.conv.23': '对话过滤栏能按文字内容筛选气泡；全局搜索的聊天命中也会自动带入筛选',
   // —— 扩池批（login 首次使用向）——
   'tips.login.7': '登录页就能下载 HTTPS 证书，装成受信任后手机访问不再告警',
   'tips.login.8': '首次使用有三步引导：注册项目、初始化、配置模型网关，跟着点就行',
@@ -134,6 +135,7 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.conv.20': 'On touch screens, long-press a bubble to enter multi-select for bulk copy or share',
   'tips.conv.21': 'After multi-select, export the whole stretch as an HTML or Markdown file',
   'tips.conv.22': 'Visualization snapshots refresh as the model updates them; expand to fullscreen',
+  'tips.conv.23': 'The conversation filter bar searches bubble text; chat hits from global search bring the term along',
   'tips.login.7': 'Download the HTTPS certificate right from the login page; trusted once, no more warnings on your phone',
   'tips.login.8': 'First run has a three-step guide: register a project, initialize, configure the model gateway',
   'tips.login.9': 'Project initialization happens in the web: pick a coding agent in a dialog, it runs silently',

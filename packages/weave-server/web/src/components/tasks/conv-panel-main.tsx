@@ -152,6 +152,7 @@ export function ConvPanelMain({
   }, [sessionActivity]);
   const {
     filter, setFilter,
+    textFilter, setTextFilter,
     entries, cacheReady, loadingEarlier, headDone, loadEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, now,
     error,
@@ -191,19 +192,21 @@ export function ConvPanelMain({
    *  只在仍是尾条（还没开始回话）时展开，助手一回话就及时折叠，与更早的回复同规。 */
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const userTailOpen = newestUserKey != null && thread[thread.length - 1]?.key === newestUserKey;
-  const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey, userTailOpen });
-  newestRef.current = { assistant: newestAssistantKey, user: newestUserKey, userTailOpen };
+  const textFilterActive = textFilter.trim() !== '';
+  const newestRef = useRef({ assistant: newestAssistantKey, user: newestUserKey, userTailOpen, textFilterActive });
+  newestRef.current = { assistant: newestAssistantKey, user: newestUserKey, userTailOpen, textFilterActive };
   const isOpen = useCallback(
     (key: string): boolean =>
       expanded.get(key) ??
-      (key === newestAssistantKey || (key === newestUserKey && userTailOpen)),
-    [expanded, newestAssistantKey, newestUserKey, userTailOpen],
+      (textFilterActive || key === newestAssistantKey || (key === newestUserKey && userTailOpen)),
+    [expanded, newestAssistantKey, newestUserKey, userTailOpen, textFilterActive],
   );
   const toggleOpen = useCallback((key: string): void => {
     setExpanded((prev) => {
       const cur =
         prev.get(key) ??
-        (key === newestRef.current.assistant ||
+        (newestRef.current.textFilterActive ||
+          key === newestRef.current.assistant ||
           (key === newestRef.current.user && newestRef.current.userTailOpen));
       return new Map(prev).set(key, !cur);
     });
@@ -257,6 +260,8 @@ export function ConvPanelMain({
       <ConvFilterBar
         filter={filter}
         setFilter={setFilter}
+        textFilter={textFilter}
+        setTextFilter={setTextFilter}
         harness={capability.harness}
         unitCount={convUnitsList.filter((u) => u.kind !== 'rewind').length}
         embedded={embedded}

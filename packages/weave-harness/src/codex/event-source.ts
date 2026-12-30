@@ -105,6 +105,37 @@ export function promptOfLine(line: CodexLine): string | null {
   return textOfParts(item.content);
 }
 
+/** 一行 rollout → 对白正文（仅 user/assistant 消息；工具调用/结果等行返回 null）。 */
+export function conversationTextOfLine(line: string): string | null {
+  if (
+    !line.includes('"user_message"') &&
+    !line.includes('"UserMessage"') &&
+    !line.includes('"AgentMessage"') &&
+    !line.includes('"agent_message"')
+  ) {
+    return null;
+  }
+  let entry: CodexLine;
+  try {
+    const value = JSON.parse(line) as unknown;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    entry = value as CodexLine;
+  } catch {
+    return null;
+  }
+  if (entry.type !== 'event_msg') return null;
+  const p = entry.payload ?? {};
+  if (p.type === 'user_message' || p.type === 'agent_message' || p.type === 'AgentMessage') {
+    const message = typeof p.message === 'string' ? p.message : '';
+    return message.trim() ? message : null;
+  }
+  if (p.type === 'item_completed') {
+    const item = p.item as { type?: unknown; content?: unknown } | undefined;
+    if (item?.type === 'UserMessage' || item?.type === 'AgentMessage') return textOfParts(item.content);
+  }
+  return null;
+}
+
 /** `item_completed` 里的 TurnItem（0.163 起事件流走它，老线名 `exec_command_end` 只留给旧文件）。 */
 function itemOfLine(line: CodexLine): { type: string; item: Record<string, unknown> } | null {
   const p = line.payload ?? {};

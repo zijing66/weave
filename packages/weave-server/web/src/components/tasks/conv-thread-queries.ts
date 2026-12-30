@@ -274,6 +274,7 @@ export async function fetchConversationBackward(opts: {
   descriptor: HarnessDescriptor;
   before?: string;
   filter?: ConvFilter;
+  text?: string;
   minEntries?: number;
   maxBatches?: number;
   signal?: AbortSignal;
@@ -283,6 +284,7 @@ export async function fetchConversationBackward(opts: {
     descriptor,
     before,
     filter = 'all',
+    text = '',
     minEntries = CONV_PAGE,
     maxBatches = CONV_MAX_BATCHES,
     signal,
@@ -290,7 +292,7 @@ export async function fetchConversationBackward(opts: {
   const target = Math.max(1, Math.floor(minEntries));
   const batchCap = Math.max(1, Math.floor(maxBatches));
   const countOf = (entries: readonly ConvEntry[]): number =>
-    filter === 'all' ? entries.length : filterThread(entries, filter).length;
+    filter === 'all' && text.trim() === '' ? entries.length : filterThread(entries, filter, text).length;
   let entries: ConvEntry[] = [];
   let cursor = before;
   let headDone = false;

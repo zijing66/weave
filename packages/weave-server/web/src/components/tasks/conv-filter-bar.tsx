@@ -4,6 +4,7 @@ import {
   MessageCircleQuestion,
   Minus,
   RotateCcw,
+  Search,
   SquareTerminal,
   Workflow,
   X,
@@ -13,6 +14,7 @@ import type { ActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
+import { Input } from '@/components/ui/input';
 import { CONV_FILTERS, type ConvFilter } from './conv-model';
 import { ActivityButton } from './activity-strip';
 import type { ConvWorktree } from './conv-panel-header';
@@ -22,6 +24,8 @@ import type { ConvWorktree } from './conv-panel-header';
 export function ConvFilterBar({
   filter,
   setFilter,
+  textFilter,
+  setTextFilter,
   harness,
   unitCount,
   embedded,
@@ -46,6 +50,8 @@ export function ConvFilterBar({
 }: {
   filter: ConvFilter;
   setFilter: (filter: ConvFilter) => void;
+  textFilter: string;
+  setTextFilter: (text: string) => void;
   harness: string;
   unitCount: number;
   embedded?: boolean;
@@ -70,7 +76,8 @@ export function ConvFilterBar({
 }) {
   const t = useT();
   return (
-    <div className="conv-filter-bar mt-1 mb-2 flex shrink-0 items-center gap-1 max-lg:overflow-x-auto">
+    <div className="mt-1 mb-2 flex shrink-0 flex-col gap-1">
+      <div className="conv-filter-bar flex items-center gap-1 max-lg:overflow-x-auto">
       {CONV_FILTERS.map((f) => (
         <button
           key={f}
@@ -210,6 +217,33 @@ export function ConvFilterBar({
               <X className="h-3.5 w-3.5" />
             </button>
           </>
+        )}
+      </div>
+      </div>
+      <div className="relative flex items-center">
+        <Search className="pointer-events-none absolute left-2 h-3 w-3 text-neutral-600" />
+        <Input
+          value={textFilter}
+          onChange={(e) => setTextFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !textFilter) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setTextFilter('');
+          }}
+          placeholder={t('tasks.convFilterTextPlaceholder')}
+          aria-label={t('tasks.convFilterTextPlaceholder')}
+          className="h-7 w-full pl-7 pr-7 text-11"
+        />
+        {textFilter && (
+          <button
+            type="button"
+            aria-label={t('tasks.convFilterTextClear')}
+            onClick={() => setTextFilter('')}
+            className="absolute right-1.5 flex h-5 w-5 items-center justify-center rounded text-neutral-500 transition-colors hover:text-neutral-200"
+          >
+            <X className="h-3 w-3" />
+          </button>
         )}
       </div>
     </div>

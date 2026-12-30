@@ -312,6 +312,38 @@ export function preQuestionTextAt(tail: string): { at: string; text: string } | 
   return { at, text };
 }
 
+/** 一行转录 → 对白正文（仅 user/assistant 的 text 分区；工具调用/结果/thinking/系统行返回 null）。 */
+function conversationTextOfLine(line: string): string | null {
+  if (!line.includes('"type":"user"') && !line.includes('"type":"assistant"')) return null;
+  // 工具结果行与无 text 分区的 assistant 行（纯 tool_use/thinking）不解析整行（行可能很大）
+  if (line.includes('"tool_result"')) return null;
+  if (line.includes('"type":"assistant"') && !line.includes('"type":"text"')) return null;
+  let entry: Record<string, unknown>;
+  try {
+    entry = JSON.parse(line) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if ((entry.type !== 'user' && entry.type !== 'assistant') || entry.isSidechain === true) return null;
+  const content = (entry.message as { content?: unknown } | undefined)?.content;
+  const text =
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content
+            .filter(
+              (part): part is { type: 'text'; text: string } =>
+                !!part &&
+                typeof part === 'object' &&
+                (part as { type?: unknown }).type === 'text' &&
+                typeof (part as { text?: unknown }).text === 'string',
+            )
+            .map((part) => part.text)
+            .join('')
+        : '';
+  return text.trim() ? text : null;
+}
+
 /** 转录探测面：server 只读不解析，文法全部住这里。 */
 export const CLAUDE_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
   harness: 'claude',
@@ -322,4 +354,7 @@ export const CLAUDE_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
   effortAt: currentEffortAt,
   contextTokensAt: currentContextTokensAt,
   lastAssistantOutputAt,
+  conversationTextOfLine,
+  conversationLineFilter: () =>
+    '(?:(?=^.{0,1000}?"role":"assistant")(?=.*"type":"text")|(?=^.{0,1000}?"role":"user")(?!^.{0,1000}?"tool_result"))',
 };

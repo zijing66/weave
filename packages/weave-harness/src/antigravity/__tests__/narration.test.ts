@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ANTIGRAVITY_NARRATION, narrationOfLine } from '../narration.js';
+import { ANTIGRAVITY_TRANSCRIPT_PROBE } from '../rollout.js';
 
 let dir: string;
 
@@ -27,6 +28,20 @@ const planner = (text: string, at?: string) => ({
   ...(at ? { created_at: at } : {}),
   model: 'gemini-4-carbon-medium',
   content: text,
+});
+
+describe('conversationTextOfLine', () => {
+  const conv = (o: unknown): string | null =>
+    ANTIGRAVITY_TRANSCRIPT_PROBE.conversationTextOfLine!(JSON.stringify(o));
+
+  it('USER_INPUT 剥信封、PLANNER_RESPONSE 取正文，GENERIC/ERROR 跳过', () => {
+    expect(
+      conv({ type: 'USER_INPUT', content: '<USER_REQUEST>\n你好\n</USER_REQUEST>' }),
+    ).toBe('你好');
+    expect(conv(planner('答复'))).toBe('答复');
+    expect(conv({ type: 'GENERIC', content: '工具输出' })).toBeNull();
+    expect(conv({ type: 'ERROR_MESSAGE', content: '错' })).toBeNull();
+  });
 });
 
 describe('narrationOfLine', () => {

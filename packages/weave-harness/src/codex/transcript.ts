@@ -8,6 +8,7 @@
  */
 
 import type { TranscriptProbeSurface } from '../driver.js';
+import { conversationTextOfLine } from './event-source.js';
 
 /** rollout 尾部文本里最后一条中断记录的时刻（ms）；没有/解析不出 → null。 */
 export function codexInterruptMarkerAt(tail: string): number | null {
@@ -36,4 +37,7 @@ export function codexInterruptMarkerAt(tail: string): number | null {
 export const CODEX_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
   harness: 'codex',
   interruptMarkerAt: codexInterruptMarkerAt,
+  conversationTextOfLine,
+  conversationLineFilter: () =>
+    '(?=^.{0,500}?"type":"event_msg")(?=.*"(?:user_message|UserMessage|AgentMessage|agent_message)")',
 };

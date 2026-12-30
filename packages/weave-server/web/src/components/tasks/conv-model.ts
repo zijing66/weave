@@ -350,14 +350,26 @@ export function withCommands(
   return out;
 }
 
+/** 文字筛选：只看对话正文（用户/助手/narration/agentReply/命令回显等），
+ *  工具调用/失败过程卡（live toolCall/toolFailed）不算聊天内容；大小写不敏感。 */
 export function filterThread(
   thread: readonly ConvEntry[],
   filter: ConvFilter,
+  textQuery = '',
 ): ConvEntry[] {
-  if (filter === 'all') return [...thread];
-  if (filter === 'remote') return thread.filter(isRemotePrompt);
-  if (filter === 'user') return thread.filter((e) => e.role === 'user' && !isRemotePrompt(e));
-  return thread.filter((e) => e.role === filter);
+  let out: ConvEntry[];
+  if (filter === 'all') out = [...thread];
+  else if (filter === 'remote') out = thread.filter(isRemotePrompt);
+  else if (filter === 'user') out = thread.filter((e) => e.role === 'user' && !isRemotePrompt(e));
+  else out = thread.filter((e) => e.role === filter);
+  const q = textQuery.trim().toLowerCase();
+  if (!q) return out;
+  return out.filter((e) => {
+    if (e.toolCall === true || e.toolFailed === true) return false;
+    const attachments = (e.attachments ?? []).map((a) => a.name).join('\n');
+    const hay = `${e.text}\n${e.commandOutput ?? ''}\n${attachments}`.toLowerCase();
+    return hay.includes(q);
+  });
 }
 
 /** 已加载统一时间线条目的最早时刻（ms）：窗口下界；没有时线条目时不裁剪。 */

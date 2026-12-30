@@ -5,6 +5,7 @@ import { byActivity } from '../SessionList';
 import type { SessionStatus } from '../session-status';
 import { useArchivedPull } from './use-archived-pull';
 import { consumeShareOpenIntent } from '@/lib/share-target';
+import { consumeConvOpenIntent, useConvOpenIntent } from '@/lib/conv-text-filter-handoff';
 
 export function useTaskSelection({
   projectId,
@@ -91,6 +92,14 @@ export function useTaskSelection({
     if (!consumeShareOpenIntent(selectedId)) return;
     if (!isDesktop) setPaneOpen(true);
   }, [selectedId, isDesktop]);
+
+  // 全局搜索聊天命中跳转：移动端同样直接展开会话抽屉（右边对话区）。
+  const searchOpenIntent = useConvOpenIntent(selectedId);
+  useEffect(() => {
+    if (!selectedId || !searchOpenIntent) return;
+    consumeConvOpenIntent(selectedId);
+    if (!isDesktop) setPaneOpen(true);
+  }, [selectedId, isDesktop, searchOpenIntent]);
 
   // 会话列表就绪后补默认选中（初始选中会话优先；用户点击后 prev 非空，不再覆盖）。
   // 「最新」= 活动序第一条（lastSeenAt 倒序），与服务端列表的 created_at 序区分。

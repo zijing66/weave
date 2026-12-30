@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CLAUDE_TRANSCRIPT_PROBE,
   currentContextTokensAt,
   currentEffortAt,
   currentModeAt,
@@ -11,6 +12,36 @@ import {
 } from '../transcript.js';
 
 const line = (o: unknown): string => JSON.stringify(o);
+
+describe('conversationTextOfLine', () => {
+  const conv = (o: unknown): string | null => CLAUDE_TRANSCRIPT_PROBE.conversationTextOfLine!(line(o));
+
+  it('user/assistant 的 text 分区保留，工具调用/结果/thinking/系统/子代理行跳过', () => {
+    expect(conv({ type: 'user', message: { role: 'user', content: '你好' } })).toBe('你好');
+    expect(
+      conv({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '答复' }] } }),
+    ).toBe('答复');
+    expect(
+      conv({
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'Read', input: { query: 'x' } }] },
+      }),
+    ).toBeNull();
+    expect(
+      conv({
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: '结果' }] },
+      }),
+    ).toBeNull();
+    expect(
+      conv({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '想' }] } }),
+    ).toBeNull();
+    expect(conv({ type: 'system', content: '系统' })).toBeNull();
+    expect(
+      conv({ type: 'assistant', isSidechain: true, message: { role: 'assistant', content: [{ type: 'text', text: '子' }] } }),
+    ).toBeNull();
+  });
+});
 
 const marker = (ts: string, text = '[Request interrupted by user]'): string =>
   line({

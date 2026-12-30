@@ -62,6 +62,8 @@ import {
   withTimeout,
 } from './conv-thread-queries';
 import { useConvScroll } from './conv-thread-scroll';
+import { useDebouncedValue } from '@/components/file-browser/useDebouncedQuery';
+import { consumeConvTextFilter, usePendingConvTextFilter } from '@/lib/conv-text-filter-handoff';
 
 /** 缓存读落定上限：IndexedDB 事务迟迟不回调时按无缓存落定，蒙版照常揭走。 */
 const CACHE_SETTLE_TIMEOUT_MS = 3000;
@@ -184,10 +186,21 @@ export function useConvThread(deps: {
   const [filter, setFilter] = useState<ConvFilter>('all');
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  const [textFilter, setTextFilter] = useState('');
+  const textFilterRef = useRef(textFilter);
+  textFilterRef.current = textFilter;
+  const debouncedTextFilter = useDebouncedValue(textFilter, 120);
+  const pendingTextFilter = usePendingConvTextFilter(sessionId);
   const filterBackfillRef = useRef('');
   useEffect(() => {
     filterBackfillRef.current = '';
+    setTextFilter('');
   }, [sessionId]);
+  useEffect(() => {
+    if (pendingTextFilter === null) return;
+    setTextFilter(pendingTextFilter);
+    consumeConvTextFilter(sessionId);
+  }, [pendingTextFilter, sessionId]);
   const loadingEarlierRef = useRef(false);
   const catchupQuery = useConvCatchupQuery({
     sessionId,
@@ -881,6 +894,7 @@ export function useConvThread(deps: {
     loadingEarlierRef.current = true;
     setLoadingEarlier(true);
     const activeFilter = filterRef.current;
+    const activeText = textFilterRef.current;
     try {
       const liveCursor = oldestLiveEventId(entries ?? []) ?? oldestConversationEventId(entries ?? []);
       const narCursor = narrationCursorRef.current;
@@ -901,7 +915,8 @@ export function useConvThread(deps: {
           descriptor,
           before: oldestOffset,
           filter: activeFilter,
-          minEntries: activeFilter === 'all' ? CONV_PAGE : CONV_FILTER_MIN_VISIBLE,
+          text: activeText,
+          minEntries: activeFilter === 'all' && activeText.trim() === '' ? CONV_PAGE : CONV_FILTER_MIN_VISIBLE,
           maxBatches: CONV_MAX_BATCHES,
         }),
         liveCursor !== undefined
@@ -977,18 +992,26 @@ export function useConvThread(deps: {
     reportRead(tail);
   }, [entries, reportRead]);
 
-  const visible = useMemo(() => filterThread(thread, filter), [thread, filter]);
-  /** 过滤态首屏自动补页：切到「我/回复/其他会话」时可见条目太少，就按该过滤命中
-   *  数向后取一页，免去用户手动连拉很多次；每个会话每种过滤只自动补一次，继续看
-   *  更早仍靠滚动/拉动。 */
+  const visible = useMemo(
+    () => filterThread(thread, filter, textFilter),
+    [thread, filter, textFilter],
+  );
+  /** 过滤态首屏自动补页：角色过滤每种只自动补一次；文字筛选（可能命中旧历史）持续
+   *  补到凑够一屏或翻到头，避免自动填充后当前页完全看不到匹配。 */
   useEffect(() => {
-    if (!renderReady || filter === 'all' || headDone || loadingEarlier) return;
+    if (!renderReady || headDone || loadingEarlier || error) return;
     if (visible.length >= CONV_FILTER_MIN_VISIBLE) return;
+    const textActive = debouncedTextFilter.trim() !== '';
+    if (textActive) {
+      void loadEarlierRef.current();
+      return;
+    }
+    if (filter === 'all') return;
     const key = `${sessionId}:${filter}`;
     if (filterBackfillRef.current === key) return;
     filterBackfillRef.current = key;
     void loadEarlierRef.current();
-  }, [renderReady, filter, headDone, loadingEarlier, visible.length, sessionId]);
+  }, [renderReady, filter, headDone, loadingEarlier, error, visible.length, sessionId, debouncedTextFilter]);
   const currentRecap = useMemo(
     () => (entries === null ? null : currentRecapOf(recapQuery.data ?? null, entries)),
     [entries, recapQuery.data],
@@ -1004,6 +1027,7 @@ export function useConvThread(deps: {
   return {
     status,
     filter, setFilter,
+    textFilter, setTextFilter,
     entries, setEntries, cacheReady: renderReady, headDone, loadingEarlier, loadEarlier,
     thread, outbox, visible, newestAssistantKey, newestUserKey, newestQueuedId, now,
     error, setError,

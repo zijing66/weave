@@ -95,4 +95,8 @@ export interface TranscriptProbeSurface {
   lastAssistantOutputAt?(tail: string): { at: string; outputTokens: number } | null;
   /** 从事件原始载荷的模型字段析出档位（agy：模型 slug 尾段）；缺省 = 无兜底。 */
   effortFromModelName?(model: unknown): string | null;
+  /** 一行转录 → 对白正文（仅 user/assistant 文本；工具调用/结果/thinking/系统行返回 null）。 */
+  conversationTextOfLine?(line: string): string | null;
+  /** 对话行预筛（PCRE 正回顾，rg -P 用）：匹配可能承载对白正文的行，避免巨量工具行进输出。 */
+  conversationLineFilter?(): string;
 }

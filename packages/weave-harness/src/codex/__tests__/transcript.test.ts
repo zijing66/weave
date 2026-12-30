@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { codexInterruptMarkerAt } from '../transcript';
+import { CODEX_TRANSCRIPT_PROBE, codexInterruptMarkerAt } from '../transcript';
+
+describe('codex conversationTextOfLine', () => {
+  const conv = (o: unknown): string | null => CODEX_TRANSCRIPT_PROBE.conversationTextOfLine!(JSON.stringify(o));
+
+  it('user/assistant 消息行取正文，工具行/调试行跳过', () => {
+    expect(conv({ type: 'event_msg', payload: { type: 'user_message', message: '问' } })).toBe('问');
+    expect(conv({ type: 'event_msg', payload: { type: 'AgentMessage', message: '答' } })).toBe('答');
+    expect(
+      conv({
+        type: 'event_msg',
+        payload: { type: 'item_completed', item: { type: 'AgentMessage', content: [{ type: 'Text', text: '答2' }] } },
+      }),
+    ).toBe('答2');
+    expect(
+      conv({
+        type: 'event_msg',
+        payload: { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: '问2' }] } },
+      }),
+    ).toBe('问2');
+    expect(
+      conv({
+        type: 'response_item',
+        payload: { type: 'function_call_output', output: '工具输出' },
+      }),
+    ).toBeNull();
+    expect(conv({ type: 'event_msg', payload: { type: 'task_started' } })).toBeNull();
+  });
+});
 
 /** 一条 rollout 中断行（实测 0.163：event_msg / turn_aborted，timestamp 在顶层）。 */
 const abortLine = (at: string, reason = 'interrupted'): string =>

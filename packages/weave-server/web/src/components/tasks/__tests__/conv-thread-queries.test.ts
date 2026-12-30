@@ -160,7 +160,7 @@ const offsetOf = (n: number): string =>
 function hookItem(
   id: number,
   role: 'user' | 'assistant',
-  opts?: { remote?: boolean },
+  opts?: { remote?: boolean; text?: string },
 ): ConversationTimelineItem {
   const at = atOf(id * 2);
   const eventType = role === 'user' ? 'UserPromptSubmit' : 'Stop';
@@ -170,10 +170,10 @@ function hookItem(
           raw: {
             prompt: opts?.remote
               ? `<cross-session-message from="uds" from-name="peer">q${id}</cross-session-message>`
-              : `q${id}`,
+              : (opts?.text ?? `q${id}`),
           },
         })
-      : JSON.stringify({ raw: { last_assistant_message: `a${id}` } });
+      : JSON.stringify({ raw: { last_assistant_message: opts?.text ?? `a${id}` } });
   return {
     kind: 'hook',
     at,
@@ -281,6 +281,23 @@ describe('统一对话时间线客户端分页', () => {
     expect(
       out.entries.filter((e) => e.role === 'user' && e.fromName == null).length,
     ).toBeGreaterThanOrEqual(20);
+  });
+
+  it('文字筛选按命中数向后补页：词只命中较早消息也会往回扫', async () => {
+    const all: ConversationTimelineItem[] = [];
+    for (let turn = 1; turn <= 120; turn += 1) {
+      all.push(hookItem(turn * 2 - 1, 'user', { text: turn % 10 === 0 ? 'needle' : 'noise' }));
+      all.push(hookItem(turn * 2, 'assistant', { text: 'answer' }));
+    }
+    const spy = mockConversation(all);
+    const out = await fetchConversationBackward({
+      sessionId: 's',
+      descriptor: convDescriptor,
+      text: 'needle',
+      minEntries: 5,
+    });
+    expect(spy.mock.calls.length).toBeGreaterThan(1);
+    expect(out.entries.filter((e) => e.text === 'needle').length).toBeGreaterThanOrEqual(5);
   });
 
   it('过滤命中极少时批量上限收口：不无限往后拉', async () => {

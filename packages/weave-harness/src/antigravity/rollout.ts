@@ -2,7 +2,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import type { Dirent } from 'node:fs';
 import path from 'node:path';
 import type { LogHealth, LogPollOptions, LogRecord, LogSource, TranscriptProbeSurface } from '../driver.js';
-import { agyEffortOfModelName } from './event-source.js';
+import { agyEffortOfModelName, stripUserRequest } from './event-source.js';
 import { agyHome } from './home.js';
 
 /**
@@ -349,6 +349,18 @@ function lastPlannerModel(tail: string): { model: string; at: string | null } | 
   return newest;
 }
 
+/** 一行 transcript → 对白正文（USER_INPUT 剥信封、PLANNER_RESPONSE 取正文；其余行型返回 null）。 */
+function conversationTextOfLine(line: string): string | null {
+  if (!line.includes('"USER_INPUT"') && !line.includes('"PLANNER_RESPONSE"')) return null;
+  const parsed = parseJsonLine(line);
+  if (!parsed) return null;
+  if (parsed.type === 'USER_INPUT') return stripUserRequest(parsed.content);
+  if (parsed.type === 'PLANNER_RESPONSE') {
+    return typeof parsed.content === 'string' && parsed.content.trim() ? parsed.content : null;
+  }
+  return null;
+}
+
 /** 转录探测面：模型与档位来自 PLANNER_RESPONSE 行的 model 字段。 */
 export const ANTIGRAVITY_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
   harness: 'antigravity',
@@ -360,4 +372,6 @@ export const ANTIGRAVITY_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
     return level ? { level, at: hit.at } : null;
   },
   effortFromModelName: agyEffortOfModelName,
+  conversationTextOfLine,
+  conversationLineFilter: () => '(?=^.{0,500}?"type":"(?:USER_INPUT|PLANNER_RESPONSE)")',
 };

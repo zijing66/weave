@@ -4,6 +4,7 @@ import path from 'node:path';
 import { rgPath } from '@vscode/ripgrep';
 import { isHarness, type Harness } from '@weavecode/core';
 import { projectInScope } from '../caller-scope.js';
+import { transcriptProbeFor } from '../../surfaces.js';
 import { matchPaths, searchIndexFor, type FileIndex } from '../project-files.js';
 import type { WeaveServerDeps } from '../server.js';
 import type { ParsedQuery } from '../search-query.js';
@@ -30,6 +31,8 @@ export const FILE_INDEX_MAX_STALE_MS = 24 * 60 * 60_000;
 /** rg 单文件命中上限与两档单枪超时（转录普遍 100MB+，实测 178MB 亚秒级；项目
  *  目录内容扫逐项目限时，慢项目不拖其他项目）。 */
 const RG_MAX_COUNT = 10;
+/** 聊天记录路要解析后过滤工具行，命中行给的余量比文件内容路大。 */
+const RG_MESSAGE_MAX_COUNT = 100;
 const RG_TIMEOUT_MS = 8_000;
 const RG_CONTENT_TIMEOUT_MS = 3_000;
 /** 单枪 argv 里的文件数上限（Windows 命令行 ~32k 字符，路径各百来字，256 稳妥）。 */
@@ -174,10 +177,10 @@ export interface RgStreamResult {
   stopped: boolean;
 }
 
-/** 流式 rg：`--json` 逐行回调，命中即处理；回调返回 true 提前停枪。 */
-export function rgStream(
+/** 流式 rg 裸行：逐行回调，返回 true 提前停枪（JSON/文本输出两种用法共用）。 */
+function rgLines(
   args: string[],
-  opts: { timeoutMs: number; signal?: AbortSignal; onMatch: (raw: string) => boolean | void },
+  opts: { timeoutMs: number; signal?: AbortSignal; onLine: (line: string) => boolean | void },
 ): Promise<RgStreamResult> {
   return withRgSlot(opts.signal, () =>
     new Promise<RgStreamResult>((resolve) => {
@@ -228,8 +231,7 @@ export function rgStream(
         while ((at = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, at);
           buf = buf.slice(at + 1);
-          if (!line.includes('"type":"match"')) continue;
-          const stop = opts.onMatch(line);
+          const stop = opts.onLine(line);
           if (stop === true) {
             stopped = true;
             finish();
@@ -245,13 +247,19 @@ export function rgStream(
   ).catch(() => ({ spawnFailed: false, timedOut: false, stopped: true }));
 }
 
-interface RgMatch {
-  data: {
-    path: { text: string };
-    line_number: number;
-    lines: { text: string };
-    submatches: Array<{ match: { text: string }; start: number; end: number }>;
-  };
+/** 流式 rg：`--json` 逐行回调，命中即处理；回调返回 true 提前停枪。 */
+export function rgStream(
+  args: string[],
+  opts: { timeoutMs: number; signal?: AbortSignal; onMatch: (raw: string) => boolean | void },
+): Promise<RgStreamResult> {
+  return rgLines(args, {
+    timeoutMs: opts.timeoutMs,
+    signal: opts.signal,
+    onLine: (line) => {
+      if (!line.includes('"type":"match"')) return;
+      return opts.onMatch(line);
+    },
+  });
 }
 
 /** 命中窗口截取（命中点前后各 MESSAGE_CONTEXT_CHARS 字符，首次命中为准）。 */
@@ -271,36 +279,33 @@ interface TranscriptLoc {
   harness: Harness | null;
 }
 
-function hitFromRgLine(
+/** rg 文本输出一行 `path:line:text` → 聊天记录命中；只认 user/assistant 对白正文。 */
+function hitFromPlainRgLine(
   byPath: Map<string, TranscriptLoc>,
   raw: string,
   terms: readonly string[],
   excludes: readonly string[],
 ): SearchMessageHit | null {
-  let m: RgMatch;
-  try {
-    m = JSON.parse(raw) as RgMatch;
-  } catch {
-    return null;
-  }
-  const d = m.data;
-  const file = d?.path?.text;
-  const text = d?.lines?.text ?? '';
-  if (!file || !text.trim()) return null;
-  if (!linePasses(text, terms, excludes)) return null;
-  const first = d?.submatches?.[0];
-  const at = first ? first.start : 0;
-  const win = clipWindow(text, at, first ? first.match.text.length : 0);
+  const m = /^(.+?):(\d+):(.*)$/s.exec(raw);
+  if (!m) return null;
+  const file = m[1]!;
+  const lineNo = Number(m[2]);
+  const rawLine = m[3]!;
+  if (!rawLine.trim()) return null;
   const loc = byPath.get(normPath(file));
+  const probe = loc?.harness ? transcriptProbeFor(loc.harness) : null;
+  const text = probe?.conversationTextOfLine ? probe.conversationTextOfLine(rawLine) : rawLine;
+  if (!text || !text.trim()) return null;
+  if (!linePasses(text, terms, excludes)) return null;
   return {
-    hitId: `transcript:${normPath(file)}:${d.line_number ?? 0}`,
+    hitId: `transcript:${normPath(file)}:${lineNo}`,
     eventId: -1,
     sessionId: loc?.sessionId ?? null,
     projectId: loc?.projectId ?? -1,
     harness: loc?.harness ?? null,
     eventType: 'transcript',
     at: '',
-    ...win,
+    ...windowOf({ text }, terms),
   };
 }
 
@@ -369,61 +374,94 @@ export async function runMessagesGroup(
   const sessionRows = deps.hookSessions.getBySessionIds(sessionIds);
   const sources = deps.hookEvents.latestSourcesBySessionIds(sessionIds);
   const byPath = new Map<string, TranscriptLoc>();
-  const files: string[] = [];
+  const groups = new Map<string, string[]>();
   for (const [key, { sessionId, path: transcriptPath }] of paths) {
     const row = sessionRows.get(sessionId);
     const projectId = row?.projectId ?? -1;
     if (projectFilter && !projectFilter.has(projectId)) continue;
     if (!projectInScope(projectId)) continue;
     const source = sources.get(sessionId);
-    byPath.set(key, {
-      sessionId,
-      projectId,
-      harness: source && isHarness(source) ? source : null,
-    });
-    files.push(transcriptPath);
+    const harness = source && isHarness(source) ? source : null;
+    byPath.set(key, { sessionId, projectId, harness });
+    const filter = (harness ? transcriptProbeFor(harness)?.conversationLineFilter?.() : undefined) ?? '';
+    const bucket = groups.get(filter);
+    if (bucket) bucket.push(transcriptPath);
+    else groups.set(filter, [transcriptPath]);
   }
-  if (files.length === 0) {
+  if (byPath.size === 0) {
     await runMessagesSqlFallback(ctx, sink, limit);
     return;
   }
   const terms = parsed.terms;
-  const argvTerms = terms.flatMap((t) => ['-e', t]);
   let pushed = 0;
   let truncated = false;
-  for (let i = 0; i < files.length && pushed < limit; i += RG_BATCH) {
-    if (sink.signal.aborted) break;
-    const batch = files.slice(i, i + RG_BATCH);
-    const res = await rgStream(
-      ['--json', '-i', '--max-count', String(RG_MAX_COUNT), ...argvTerms, ...batch],
-      {
-        timeoutMs: RG_TIMEOUT_MS,
-        signal: sink.signal,
-        onMatch: (raw) => {
-          const hit = hitFromRgLine(byPath, raw, terms, parsed.excludes);
-          if (!hit) return false;
-          if (pushed >= limit) return true;
-          if (!sink.push(hit)) return true;
-          pushed++;
-          return pushed >= limit;
+  let failed = false;
+  outer: for (const [filter, files] of groups) {
+    const pattern = messagesPattern(terms, parsed.excludes, filter);
+    for (let i = 0; i < files.length && pushed < limit; i += RG_BATCH) {
+      if (sink.signal.aborted) break outer;
+      const batch = files.slice(i, i + RG_BATCH);
+      const res = await rgLines(
+        [
+          '-P',
+          '-Hn',
+          '--no-heading',
+          '--color',
+          'never',
+          '-i',
+          '--max-count',
+          String(RG_MESSAGE_MAX_COUNT),
+          '-e',
+          pattern,
+          ...batch,
+        ],
+        {
+          timeoutMs: RG_TIMEOUT_MS,
+          signal: sink.signal,
+          onLine: (line) => {
+            const hit = hitFromPlainRgLine(byPath, line, terms, parsed.excludes);
+            if (!hit) return false;
+            if (pushed >= limit) return true;
+            if (!sink.push(hit)) return true;
+            pushed++;
+            return pushed >= limit;
+          },
         },
-      },
-    );
-    if (res.spawnFailed) {
-      if (pushed === 0) {
-        await runMessagesSqlFallback(ctx, sink, limit);
-        return;
+      );
+      if (res.spawnFailed) {
+        failed = pushed === 0;
+        truncated = !failed;
+        break outer;
       }
-      truncated = true;
-      break;
+      if (res.timedOut) {
+        truncated = true;
+        break outer;
+      }
+      if (res.stopped) break outer;
     }
-    if (res.timedOut) {
-      truncated = true;
-      break;
-    }
-    if (res.stopped) break;
+  }
+  if (failed) {
+    await runMessagesSqlFallback(ctx, sink, limit);
+    return;
   }
   sink.finish({ truncated });
+}
+
+function pcreQuoted(s: string): string {
+  return `\\Q${s.replaceAll('\\E', '\\E\\\\E\\Q')}\\E`;
+}
+
+/** rg -P 模式：词项 AND + 排除 + 对话行预筛（全在零宽正回顾里，锚在行首）。 */
+function messagesPattern(
+  terms: readonly string[],
+  excludes: readonly string[],
+  filter: string,
+): string {
+  const look = [
+    ...terms.map((t) => `(?=.*${pcreQuoted(t)})`),
+    ...excludes.map((x) => `(?!.*${pcreQuoted(x)})`),
+  ].join('');
+  return `^${look}${filter}`;
 }
 
 function windowOf(hit: { text: string }, terms: readonly string[]): { text: string; offset: number; clipped: boolean } {
@@ -537,6 +575,15 @@ export async function runFilesGroup(
     pushed++;
   }
   sink.finish({ truncated: anyCapped });
+}
+
+interface RgMatch {
+  data: {
+    path: { text: string };
+    line_number: number;
+    lines: { text: string };
+    submatches: Array<{ match: { text: string }; start: number; end: number }>;
+  };
 }
 
 function hitFromContentRgLine(

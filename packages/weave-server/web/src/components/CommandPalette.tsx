@@ -13,10 +13,12 @@ import { Input } from '@/components/ui/input';
 import { Overlay } from '@/components/ui/overlay';
 import { useDebouncedQuery } from '@/components/file-browser/useDebouncedQuery';
 import { ResultGroups } from './command-palette/ResultGroups';
-import { buildRows } from './command-palette/rows';
+import { buildRows, firstTermOf } from './command-palette/rows';
+import { handoffConvTextFilter } from '@/lib/conv-text-filter-handoff';
 import {
   completeConditionKindOf,
   findScopeConflict,
+  hasSearchTerms,
   isBareQuery,
   resolveProjectIds,
   suggestFor,
@@ -91,7 +93,9 @@ function renderMirror(
 
 export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProps) {
   const t = useT();
-  const touch = useUiMode().input === 'touch';
+  const uiMode = useUiMode();
+  const touch = uiMode.input === 'touch';
+  const directChatJump = uiMode.layout === 'mobile' || touch;
   const { sessions } = useSessionStatus();
   const [query, setQuery] = useState('');
   const [caret, setCaret] = useState(0);
@@ -114,8 +118,9 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
     [query, projects, sessions],
   );
   const bare = useMemo(() => isBareQuery(query), [query]);
+  const hasTerms = useMemo(() => hasSearchTerms(query), [query]);
   const debouncedQ = useDebouncedQuery(query);
-  const searchable = open && debouncedQ !== '' && !bare && !conflict;
+  const searchable = open && debouncedQ !== '' && !bare && hasTerms && !conflict;
   const groups = usePaletteSearch({ open, q: debouncedQ, enabled: searchable });
 
   useEffect(() => {
@@ -163,7 +168,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   );
 
   const rows = useMemo<PaletteRow[]>(() => {
-    if (query.trim() !== '' && (conflict || bare)) return [];
+    if (query.trim() !== '' && (conflict || bare || !hasTerms)) return [];
     return buildRows({
       query,
       searchQ: debouncedQ,
@@ -172,7 +177,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       groups,
       t,
     });
-  }, [query, conflict, bare, debouncedQ, localSessions, sessions, groups, t]);
+  }, [query, conflict, bare, hasTerms, debouncedQ, localSessions, sessions, groups, t]);
 
   useEffect(() => {
     if (rows.length === 0) {
@@ -206,6 +211,10 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   const openSession = useCallback(
     (row: PaletteRow | undefined) => {
       if (!row || !row.sessionId) return;
+      if (row.groupId === 'messages') {
+        const needle = firstTermOf(debouncedQ);
+        if (needle) handoffConvTextFilter(row.sessionId, needle);
+      }
       navigate({
         kind: 'project',
         projectId: row.projectId,
@@ -214,7 +223,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
       });
       onClose();
     },
-    [onClose],
+    [debouncedQ, onClose],
   );
 
   const togglePreview = useCallback((row: PaletteRow | undefined) => {
@@ -234,9 +243,13 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
         onClose();
         return;
       }
+      if (directChatJump && row.groupId === 'messages' && row.sessionId) {
+        openSession(row);
+        return;
+      }
       togglePreview(row);
     },
-    [onClose, onOpenFile, togglePreview],
+    [directChatJump, onClose, onOpenFile, openSession, togglePreview],
   );
 
   const suggestsOpen = suggests.length > 0;
@@ -320,6 +333,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
   const searching =
     !conflict &&
     !bare &&
+    hasTerms &&
     query.trim() !== '' &&
     (pendingDebounce || groupList.some((g) => g.loading || g.loadingMore || g.pending));
 
@@ -440,7 +454,7 @@ export function CommandPalette({ open, onClose, onOpenFile }: CommandPaletteProp
             onCollapsePreview={() => setPreviewKey(null)}
             listRef={listRef}
             showEmpty={showEmpty}
-            hidden={conflict !== null || bare}
+            hidden={conflict !== null || bare || !hasTerms}
           />
         </div>
         <footer className="shrink-0 border-t border-edge/[0.06] px-3.5 py-1.5 text-11 text-neutral-600">

@@ -235,6 +235,18 @@ export function completeConditionKindOf(
   return null;
 }
 
+/** 查询里有没有实际检索词（裸词 / 引号短语）；限定词与排除词不算。 */
+export function hasSearchTerms(query: string): boolean {
+  return tokenizeQuery(query).some((t) => {
+    if (query.slice(t.start, t.end).startsWith('"')) return true;
+    const text = t.text;
+    if (!text || text.startsWith('-')) return false;
+    if (/^:(file|content|chat-message)$/i.test(text)) return false;
+    if (/^:(project|session):/i.test(text)) return false;
+    return text !== ':';
+  });
+}
+
 /** 裸限定词（: / :file / :project: / -）还在敲的中间态：不构成可检索查询。 */
 export function isBareQuery(query: string): boolean {
   return query

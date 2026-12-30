@@ -9,7 +9,7 @@ import {
   type SearchGroup,
 } from './types';
 
-function firstTermOf(q: string): string {
+export function firstTermOf(q: string): string {
   for (const t of tokenizeQuery(q)) {
     if (t.text.startsWith(':') || t.text.startsWith('-')) continue;
     if (t.text) return t.text;

@@ -194,6 +194,38 @@ describe('GET /search', () => {
     }
   });
 
+  it('聊天记录路只搜 user/assistant 对白正文：跳过工具调用/结果/thinking/system', async () => {
+    const { deps, db } = makeDeps();
+    const dir = mkdtempSync(path.join(tmpdir(), 'weave-search-'));
+    try {
+      const project = deps.projects!.list()[0]!;
+      const transcript = path.join(dir, 't.jsonl');
+      const lines = [
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/needle-tool.txt' } }] } },
+        { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'needle tool result' }] } },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'needle thinking' }] } },
+        { type: 'system', content: 'needle system' },
+        { type: 'user', message: { role: 'user', content: 'needle user prompt' } },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'needle assistant reply' }] } },
+      ];
+      writeFileSync(transcript, lines.map((l) => JSON.stringify(l)).join('\n') + '\n', 'utf8');
+      deps.hookSessions!.touch('s1', project.id);
+      deps.hookEvents!.insert({
+        projectId: project.id,
+        source: 'claude',
+        eventType: 'UserPromptSubmit',
+        sessionId: 's1',
+        payload: JSON.stringify({ transcriptPath: transcript, raw: { prompt: 'unrelated' } }),
+      });
+      const { body } = await call(deps, 'needle', { group: 'messages' });
+      const items = body.items as Array<{ text: string }>;
+      expect(items.map((i) => i.text).sort()).toEqual(['needle assistant reply', 'needle user prompt']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      db.close();
+    }
+  });
+
   it('联邦 ALS 范围：转录 rg 路不泄露范围外项目的命中', async () => {
     const { deps, db } = makeDeps();
     const dir = mkdtempSync(path.join(tmpdir(), 'weave-search-'));
@@ -201,7 +233,7 @@ describe('GET /search', () => {
       const p1 = deps.projects!.list()[0]!;
       const p2 = deps.projects!.register({ path: '/proj2', name: 'proj2', token: 't2', source: 'init' });
       const transcript = path.join(dir, 't.jsonl');
-      writeFileSync(transcript, '{"type":"user","message":{"content":"secretterm in p2"}}\n', 'utf8');
+      writeFileSync(transcript, '{"type":"user","message":{"role":"user","content":"secretterm in p2"}}\n', 'utf8');
       deps.hookSessions!.touch('s2', p2.id);
       deps.hookEvents!.insert({
         projectId: p2.id,
