@@ -24,7 +24,7 @@ import { handleCaptureRoutes } from './capture-routes.js';
 import { handleConfigRoutes } from './config-routes.js';
 import { handleCapabilitiesRoutes } from './routes/capabilities.js';
 import { handleMarketRoutes } from './routes/market.js';
-import { handleInstallationRoutes, handleMcpSharedRoutes } from './routes/installations.js';
+import { handleInstallationRoutes, handleMcpSharedRoutes, handleMcpTestRoute } from './routes/installations.js';
 import { handleProjectRoutes } from './routes/projects.js';
 import { handleLaunchRoutes } from './routes/launch.js';
 import { handlePreviewRoutes } from './routes/preview.js';
@@ -541,6 +541,7 @@ async function handleRequest(
 
   // --- MCP 跨项目共享聚合（市场弹层「已托管项目实配」行，只读）---
   if (await handleMcpSharedRoutes(req, res, deps, pathname)) return;
+  if (await handleMcpTestRoute(req, res, pathname)) return;
 
   // --- 设置/状态栏域 → routes/settings-statusline.ts（settings/目录浏览/config/statusline/assets）---
   if (await handleSettingsRoutes(req, res, deps, pathname, url)) return;

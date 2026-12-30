@@ -11,6 +11,7 @@ import {
   type PluginRow,
   type PluginRuntime,
   type InstallCapabilities,
+  type InstallBody,
 } from '@/lib/api';
 import { capabilitiesOf } from '@/lib/install-capabilities';
 import type { EnableOverride, ToolScope } from '@weavecode/core/tool';
@@ -121,10 +122,9 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
     [selected, projects, globalMode, refreshAssets, refreshUpdates],
   );
 
-  const handleInstallMcp = useCallback(
+  const installMcpRaw = useCallback(
     async (
-      name: string,
-      config: McpServerConfig,
+      payload: Pick<InstallBody, 'name' | 'mcpConfig' | 'mcpServers'>,
       scope: AssetScope,
       harness: AssetAgent,
       target?: ProjectRow | null,
@@ -141,8 +141,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
       const projectId = dest?.id ?? 0;
       const res = await api.install(projectId, {
         category: 'mcp',
-        name,
-        mcpConfig: config,
+        ...payload,
         scope: effectiveScope,
         harness,
       });
@@ -152,6 +151,18 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
       refreshUpdates(projectId);
     },
     [selected, projects, globalMode, installCaps, installCapsState, refreshAssets, refreshMcp, refreshUpdates, t],
+  );
+
+  const handleInstallMcp = useCallback(
+    (name: string, config: McpServerConfig, scope: AssetScope, harness: AssetAgent, target?: ProjectRow | null) =>
+      installMcpRaw({ name, mcpConfig: config }, scope, harness, target),
+    [installMcpRaw],
+  );
+
+  const handleInstallMcpBatch = useCallback(
+    (servers: Record<string, McpServerConfig>, scope: AssetScope, harness: AssetAgent, target?: ProjectRow | null) =>
+      installMcpRaw({ mcpServers: servers }, scope, harness, target),
+    [installMcpRaw],
   );
 
   /** 市场插件包安装 = toolkit enable（恒项目落点；CC 包全局安装随 enable 发生）：
@@ -336,7 +347,7 @@ export function useAssetMutations(deps: AssetMutationsDeps) {
 
   return {
     installCapsState, setInstallCapsState,
-    handleInstallSkill, handleInstallFileAsset, handleInstallMcp, handleInstallPlugin,
+    handleInstallSkill, handleInstallFileAsset, handleInstallMcp, handleInstallMcpBatch, handleInstallPlugin,
     handleUninstallSkill, handleUninstallFileAsset, handleUninstallMcp, handleUninstallPluginMarket,
     handleCycleMcpEnable,
     handleSyncAll, handleCyclePluginState, handleUninstallPlugin,

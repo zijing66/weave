@@ -24,11 +24,13 @@ export const FILE_ASSET_CATEGORIES: FileAssetCategory[] = [
 
 export interface InstallBody {
   category: 'skill' | 'mcp' | 'plugin' | FileAssetCategory;
-  name: string;
+  name?: string;
   sourceDir?: string;
   /** Template file (library-relative or absolute) for file assets. */
   sourceFile?: string;
   mcpConfig?: McpServerConfig;
+  /** 批量原始 JSON 信封（`mcpServers: { name: config }`）；与 name/mcpConfig 二选一。 */
+  mcpServers?: Record<string, McpServerConfig>;
   scope?: AssetScope;
   harness?: AssetAgent;
   /** plugin 类别：无 manifest 包合成最小 plugin.json 用（版本/描述）。 */
@@ -195,7 +197,21 @@ export const installApi = {
   // --- MCP 跨项目共享（2026-11-16 定案：聚合托管项目实配，市场弹层可见可装）---
   listMcpShared: (): Promise<McpSharedResponse> =>
     apiFetch<McpSharedResponse>('/mcp-shared'),
+  mcpTest: (name: string, config: McpServerConfig): Promise<McpTestResult> =>
+    apiFetch<McpTestResult>('/mcp-test', {
+      method: 'POST',
+      body: JSON.stringify({ name, config }),
+    }),
 };
+
+/** POST /mcp-test 结果：短连接拉 tools/list（不写盘）。 */
+export interface McpTestResult {
+  ok: boolean;
+  toolCount?: number;
+  toolNames?: string[];
+  durationMs?: number;
+  error?: string;
+}
 
 /** MCP 共享聚合行（服务端 readMcpRows 扫全部托管项目后按 harness×名去重）。 */
 export interface McpSharedRow {

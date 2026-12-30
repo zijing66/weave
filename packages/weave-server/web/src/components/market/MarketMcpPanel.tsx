@@ -17,6 +17,7 @@ export function MarketMcpPanel({
   capabilities,
   installIndex,
   onInstallMcp,
+  onInstallMcpBatch,
   onUninstallMcp,
   reloadInstallations,
   reloadSharedMcp,
@@ -31,6 +32,12 @@ export function MarketMcpPanel({
   onInstallMcp: (
     name: string,
     config: McpServerConfig,
+    scope: AssetScope,
+    agent: AssetAgent,
+    target: ProjectRow | null,
+  ) => void | Promise<void>;
+  onInstallMcpBatch: (
+    servers: Record<string, McpServerConfig>,
     scope: AssetScope,
     agent: AssetAgent,
     target: ProjectRow | null,
@@ -85,6 +92,24 @@ export function MarketMcpPanel({
             reloadInstallations();
             reloadSharedMcp();
             show('success', t('library.installedOk', { name }));
+          },
+          { fail: (e) => t('errors.mcpInstallFailed', { error: errorText(e) }) },
+        )
+      }
+      onManualAddBatch={(servers, scope, agent, project) =>
+        void fb.run(
+          'mkt-mcp-manual',
+          async () => {
+            await onInstallMcpBatch(servers, scope, agent, project);
+            reloadInstallations();
+            reloadSharedMcp();
+            const names = Object.keys(servers);
+            show(
+              'success',
+              names.length === 1
+                ? t('library.installedOk', { name: names[0]! })
+                : t('library.mcpBatchInstalled', { n: names.length }),
+            );
           },
           { fail: (e) => t('errors.mcpInstallFailed', { error: errorText(e) }) },
         )

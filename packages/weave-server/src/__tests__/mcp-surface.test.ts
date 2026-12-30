@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { McpServerConfig } from '@weavecode/harness';
 import { openDatabase } from '../db/db.js';
 import { ProjectRepository } from '../repositories/projects.js';
@@ -102,6 +103,70 @@ describe('MCP 装卸按 AssetSurface 走（第三种形状也不改 server）', 
     expect(store.size).toBe(0);
     // 已不在 → 404（与 claude 项目档同口径）
     expect((await post('uninstall', { category: 'mcp', name: 'fake', scope: 'project', harness: 'codex' })).status).toBe(404);
+  });
+
+  it('批量 mcpServers：一次写入、冲突整批 409 不写、形状错误 400', async () => {
+    store.clear();
+    const ok = await post('install', {
+      category: 'mcp',
+      mcpServers: { a: { command: 'npx' }, b: { url: 'https://example.test/mcp' } },
+      scope: 'project',
+      harness: 'codex',
+    });
+    expect(ok.status).toBe(201);
+    expect(await ok.json()).toMatchObject({ category: 'mcp', names: ['a', 'b'], scope: 'project' });
+    expect(store.get('a')).toEqual({ command: 'npx' });
+    expect(store.get('b')).toEqual({ url: 'https://example.test/mcp' });
+
+    const conflict = await post('install', {
+      category: 'mcp',
+      mcpServers: { c: { command: 'npx' }, a: { command: 'x' } },
+      scope: 'project',
+      harness: 'codex',
+    });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ conflicts: ['a'] });
+    expect(store.has('c')).toBe(false);
+    expect(store.get('a')).toEqual({ command: 'npx' });
+
+    const invalid = await post('install', {
+      category: 'mcp',
+      mcpServers: { d: {} },
+      scope: 'project',
+      harness: 'codex',
+    });
+    expect(invalid.status).toBe(400);
+    expect(store.has('d')).toBe(false);
+    store.clear();
+  });
+
+  it('POST /mcp-test 拉工具数量；坏配置 400、起不来 200 ok:false', async () => {
+    const fixture = join(
+      fileURLToPath(new URL('.', import.meta.url)),
+      '../daemon/__tests__/fixtures/widget-mcp-server.cjs',
+    );
+    const test = (body: unknown) =>
+      fetch(`http://127.0.0.1:${port}/api/mcp-test`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const ok = await test({
+      name: 'fixture',
+      config: { command: process.execPath, args: [fixture] },
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, toolCount: 1, toolNames: ['echo'] });
+
+    const invalid = await test({ name: 'bad', config: {} });
+    expect(invalid.status).toBe(400);
+
+    const offline = await test({
+      name: 'offline',
+      config: { command: 'weave-no-such-command-xyz' },
+    });
+    expect(offline.status).toBe(200);
+    expect(await offline.json()).toMatchObject({ ok: false });
   });
 
   it('重复安装 409、不支持的 scope 400，都由表判定', async () => {

@@ -8,6 +8,10 @@ import type {
   McpSharedRow,
   ProjectRow,
 } from '@/lib/api';
+import { api } from '@/lib/api';
+import { copyText } from '@/lib/clipboard';
+import { useToast } from '@/components/Toast';
+import { errorText } from '@/lib/action-feedback';
 import { capabilitiesOf } from '@/lib/install-capabilities';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
 import { cn } from '@/lib/utils';
@@ -17,7 +21,8 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { ChevronDown, ChevronRight, Server } from 'lucide-react';
 import { InstallLevelSlider } from './InstallLevelSlider';
 import { McpConfigEditor } from './McpConfigEditor';
-import { McpForm } from './McpForm';
+import { McpForm, type McpFormInitial } from './McpForm';
+import { McpTestResultView, type McpTestState } from './McpTestResult';
 
 /** MCP 配置视图：聚合托管项目实配清单（折叠行：分段控制器 + 展开编辑）+ 手动添加。 */
 export function McpConfigView({
@@ -28,6 +33,7 @@ export function McpConfigView({
   onInstall,
   onUninstall,
   onManualAdd,
+  onManualAddBatch,
 }: {
   shared: McpSharedRow[];
   projects: ProjectRow[];
@@ -53,9 +59,17 @@ export function McpConfigView({
     agent: AssetAgent,
     project: ProjectRow | null,
   ) => void;
+  onManualAddBatch: (
+    servers: Record<string, McpServerConfig>,
+    scope: AssetScope,
+    agent: AssetAgent,
+    project: ProjectRow | null,
+  ) => void;
 }) {
   const t = useT();
   const [formOpen, setFormOpen] = useState(false);
+  const [formNonce, setFormNonce] = useState(0);
+  const [prefill, setPrefill] = useState<McpFormInitial | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   return (
@@ -64,7 +78,13 @@ export function McpConfigView({
       <div className="rounded-md border border-edge/[0.06] bg-edge/[0.015]">
         <button
           type="button"
-          onClick={() => setFormOpen((v) => !v)}
+          onClick={() => {
+            setFormOpen((v) => !v);
+            if (!formOpen) {
+              setPrefill(null);
+              setFormNonce((n) => n + 1);
+            }
+          }}
           className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left"
         >
           {formOpen ? (
@@ -78,10 +98,16 @@ export function McpConfigView({
         {formOpen && (
           <div className="border-t border-edge/[0.06] px-3 py-2">
             <McpForm
+              key={formNonce}
               projects={projects}
               capabilities={capabilities}
+              shared={shared}
+              initial={prefill ?? undefined}
               onInstall={(name, config, scope, agent, project) => {
                 onManualAdd(name, config, scope, agent, project);
+              }}
+              onInstallBatch={(servers, scope, agent, project) => {
+                onManualAddBatch(servers, scope, agent, project);
               }}
             />
           </div>
@@ -110,6 +136,11 @@ export function McpConfigView({
               onToggle={() => setExpandedKey((prev) => (prev === key ? null : key))}
               onInstall={onInstall}
               onUninstall={onUninstall}
+              onCopyAsNew={() => {
+                setPrefill({ name: s.name, config: s.config, harness: s.harness });
+                setFormNonce((n) => n + 1);
+                setFormOpen(true);
+              }}
             />
           );
         })
@@ -129,6 +160,7 @@ function McpConfigRow({
   onToggle,
   onInstall,
   onUninstall,
+  onCopyAsNew,
 }: {
   shared: McpSharedRow;
   projects: ProjectRow[];
@@ -149,9 +181,13 @@ function McpConfigRow({
     agent: AssetAgent,
     project: ProjectRow | null,
   ) => void;
+  onCopyAsNew: () => void;
 }) {
   const t = useT();
   const catalog = useHarnessCatalog();
+  const { show } = useToast();
+  const [testing, setTesting] = useState(false);
+  const [testState, setTestState] = useState<McpTestState | null>(null);
   const surfaces = capabilitiesOf('mcp', capabilities).surfaces;
   const harnessOptions = surfaces.map((s) => s.harness);
   /** 安装目标 harness（默认 = 来源实配的 harness；可切到其他 harness 装同款配置）。 */
@@ -225,6 +261,54 @@ function McpConfigRow({
       </div>
       {expanded && (
         <div className="space-y-2 border-t border-edge/[0.06] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={testing}
+              onClick={() => {
+                setTesting(true);
+                setTestState({ status: 'loading' });
+                void api
+                  .mcpTest(shared.name, shared.config)
+                  .then((res) =>
+                    setTestState(
+                      res.ok
+                        ? {
+                            status: 'ok',
+                            toolCount: res.toolCount ?? 0,
+                            toolNames: res.toolNames ?? [],
+                            durationMs: res.durationMs ?? 0,
+                          }
+                        : { status: 'error', error: res.error ?? 'Unknown error' },
+                    ),
+                  )
+                  .catch((e: unknown) => setTestState({ status: 'error', error: errorText(e) }))
+                  .finally(() => setTesting(false));
+              }}
+              className="rounded border border-edge/[0.14] px-2 py-0.5 text-11 text-neutral-200 hover:bg-edge/[0.06] disabled:opacity-40"
+            >
+              {testing ? t('market.mcpTesting') : t('market.mcpTest')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void copyText(JSON.stringify(shared.config, null, 2)).then((ok) =>
+                  show(ok ? 'success' : 'error', ok ? t('market.mcpCopiedJson') : t('common.copyFailed')),
+                );
+              }}
+              className="rounded border border-edge/[0.14] px-2 py-0.5 text-11 text-neutral-200 hover:bg-edge/[0.06]"
+            >
+              {t('market.mcpCopyJson')}
+            </button>
+            <button
+              type="button"
+              onClick={onCopyAsNew}
+              className="rounded border border-edge/[0.14] px-2 py-0.5 text-11 text-neutral-200 hover:bg-edge/[0.06]"
+            >
+              {t('market.mcpCopyAsNew')}
+            </button>
+            {testState && <McpTestResultView state={testState} />}
+          </div>
           <McpConfigEditor config={shared.config} />
           <div className="rounded bg-neutral-950/60 p-2">
             <p className="mb-1.5 text-11 text-neutral-500">

@@ -62,6 +62,12 @@ export interface MarketModalProps {
     agent: AssetAgent,
     target: ProjectRow | null,
   ) => void | Promise<void>;
+  onInstallMcpBatch: (
+    servers: Record<string, McpServerConfig>,
+    scope: AssetScope,
+    agent: AssetAgent,
+    target: ProjectRow | null,
+  ) => void | Promise<void>;
   onInstallFileAsset: (
     file: FileAssetTemplate,
     scope: AssetScope,
@@ -103,6 +109,7 @@ export function MarketModal({
   capabilities,
   onInstallSkill,
   onInstallMcp,
+  onInstallMcpBatch,
   onInstallFileAsset,
   onInstallPlugin,
   onUninstallSkill,
@@ -378,6 +385,7 @@ export function MarketModal({
                 capabilities={capabilities}
                 installIndex={installIndex}
                 onInstallMcp={onInstallMcp}
+                onInstallMcpBatch={onInstallMcpBatch}
                 onUninstallMcp={onUninstallMcp}
                 reloadInstallations={reloadInstallations}
                 reloadSharedMcp={reloadSharedMcp}

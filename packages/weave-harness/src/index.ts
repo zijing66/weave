@@ -10,6 +10,7 @@ export * from './shared/platform.js';
 export * from './shared/fs.js';
 export * from './shared/install-link.js';
 export * from './shared/turn-output.js';
+export * from './shared/mcp-config.js';
 export * from './shell.js';
 export * from './harness-checks.js';
 export * from './claude/index.js';

@@ -2,7 +2,14 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Harness, ToolScope } from '@weavecode/core';
-import { CodexTomlCorruptError, type PluginSurface } from '@weavecode/harness';
+import {
+  CodexTomlCorruptError,
+  McpConfigValidationError,
+  assertMcpServerName,
+  normalizeMcpServerConfig,
+  normalizeMcpServersMap,
+  type PluginSurface,
+} from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { readBody, sendJson } from '../http.js';
 import {
@@ -33,6 +40,8 @@ interface InstallBody {
   sourceDir?: string;
   sourceFile?: string;
   mcpConfig?: McpServerConfig;
+  /** 批量原始 JSON 信封（`mcpServers: { name: config }`）；与 name/mcpConfig 二选一。 */
+  mcpServers?: Record<string, unknown>;
   /** 'project' (default) writes into the project; 'user' writes ~/.claude / ~/.codex. */
   scope?: ToolScope;
   /** 目标 harness。 */
@@ -183,10 +192,6 @@ export async function handleMarketInstallRoutes(
         );
         sendJson(res, 201, { category: body.category, name: body.name, scope, harness, path: target });
       } else if (body.category === 'mcp') {
-        if (!body.name || !body.mcpConfig) {
-          sendJson(res, 400, { error: 'Missing "name" or "mcpConfig"' });
-          return true;
-        }
         const surface = mcpSurfaceOf(harness);
         if (!surface) {
           sendJson(res, 400, { error: `Harness "${harness}" has no asset surface` });
@@ -201,19 +206,56 @@ export async function handleMarketInstallRoutes(
           });
           return true;
         }
-        if (body.name in (await surface.mcpRead(scope, projectPath, homedir()))) {
-          sendInstallError(res, new InstallConflictError(`MCP server "${body.name}" is already configured`));
+        let entries: Array<[string, McpServerConfig]>;
+        try {
+          if (body.mcpServers !== undefined) {
+            if (body.name || body.mcpConfig) {
+              sendJson(res, 400, { error: 'Use either "mcpServers" or "name"+"mcpConfig", not both' });
+              return true;
+            }
+            entries = Object.entries(normalizeMcpServersMap(body.mcpServers));
+          } else {
+            if (!body.name || !body.mcpConfig) {
+              sendJson(res, 400, { error: 'Missing "name" or "mcpConfig"' });
+              return true;
+            }
+            const name = assertMcpServerName(body.name);
+            entries = [[name, normalizeMcpServerConfig(body.mcpConfig)]];
+          }
+        } catch (e) {
+          if (e instanceof McpConfigValidationError) {
+            sendJson(res, 400, { error: e.message });
+            return true;
+          }
+          throw e;
+        }
+        const existing = await surface.mcpRead(scope, projectPath, homedir());
+        const conflicts = entries.map(([name]) => name).filter((name) => name in existing);
+        if (conflicts.length > 0) {
+          if (entries.length === 1) {
+            throw new InstallConflictError(`MCP server "${conflicts[0]}" is already configured`);
+          }
+          sendJson(res, 409, {
+            error: `MCP servers already configured: ${conflicts.join(', ')}`,
+            conflicts,
+          });
           return true;
         }
-        await surface.mcpWrite(scope, projectPath, homedir(), body.name, body.mcpConfig as McpServerConfig);
-        if (scope === 'project' && body.name === 'weave-architecture') {
-          await ensureArchitectureInstructions(projectPath, harness);
+        for (const [name, config] of entries) {
+          await surface.mcpWrite(scope, projectPath, homedir(), name, config);
+          if (scope === 'project' && name === 'weave-architecture') {
+            await ensureArchitectureInstructions(projectPath, harness);
+          }
+          // 安装台账挂在项目上：只有项目档有它（user 档是全局的，无项目可挂）。
+          if (scope === 'project') {
+            await recordInstalled(projectPath, { category: 'mcp', name, agent: harness });
+          }
         }
-        // 安装台账挂在项目上：只有项目档有它（user 档是全局的，无项目可挂）。
-        if (scope === 'project') {
-          await recordInstalled(projectPath, { category: 'mcp', name: body.name, agent: harness });
+        if (entries.length === 1) {
+          sendJson(res, 201, { category: 'mcp', name: entries[0]![0], scope, harness });
+        } else {
+          sendJson(res, 201, { category: 'mcp', names: entries.map(([name]) => name), scope, harness });
         }
-        sendJson(res, 201, { category: 'mcp', name: body.name, scope, harness });
       } else if (body.category === 'plugin') {
         // user 档安装管理面（拍板 7-6 方案 A：先开 user 档安装，project/local 待
         // 可逆实验后开）。市场身份与 CLI 编排收在 installPluginPack 唯一处。

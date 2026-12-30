@@ -2,6 +2,10 @@
 
 CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用户原话裁决与被推翻的旧结论记录在这里。append-only，新的在上。
 
+## 2026-12-31
+
+- **MCP 手动添加支持原始 JSON、复制已有配置与连接测试（2026-12-31，用户裁决）**：资源管理 → MCP 配置手动添加新增原始 JSON 模式（单条配置对象或 `mcpServers` 批量信封，未知键保留；校验唯一实现 = `weave-harness/src/shared/mcp-config.ts`，服务端 `/projects/:id/install` category=mcp 单条/批量同路校验，批量先全量校验与冲突预检、同名不静默覆盖）；支持从已有配置下拉预填、已有行「复制 JSON」/「复制为新配置」（harness 跟来源、目标默认全局）；手动添加与已有行新增「测试连接」，新增 `POST /mcp-test` 复用 `daemon/mcp/client.ts` 的 `listMcpTools` 短连接拉工具数/工具名/耗时（不写盘），只显数量、工具名可展开。验证：harness/server/web tsc、`mcp-config.test.ts`、`mcp-json.test.ts`、`mcp-surface.test.ts`、dict 通过。
+
 ## 2026-12-30
 
 - **全站文件下载与「传输」面板（2026-12-30，用户裁决）**：用户要求所有文件预览支持下载（远程访问也能拿原始文件），并定案：访客只读分享页不能下载；所有下载改为页内 4MB 分块（HTTP Range + IndexedDB 暂存，512MB 上限）并在右下角菜单显示进度、完成后自动触发浏览器保存；下载列表并入原「发送接收」浮球面板并改名「传输」，默认「下载」页签，发送接收放同一页签内左右分栏、通路在区内下拉切换（内置系统剪贴板/共享文件夹与插件通路都用）；悬浮球增加环形进度展示下载或接收进度；保留本地打开文件夹/复制按钮；未收敛的旧下载锚点与重复 blob 保存逻辑移除。落地：服务端唯一下载实现 = `daemon/file-response.ts`（`sendFileDownload`/`sendBufferDownload`），web 下载队列/分块/IndexedDB 唯一实现 = `lib/file-download.ts`，传输面板状态 = `lib/transfer-panel.ts`，剪贴板状态/完成件领取共享轮询 = `lib/clipboard-transfer-store.ts`，进度合账 = `lib/transfer-progress.ts`；面板不再依赖 AI 配置（AI 项仅配置齐时出现），剪贴板状态轮询从面板移入共享 store 使面板关闭时也能领取完成件与驱动进度环。验证：server/web tsc、`file-response.test.ts`、`transfer-progress.test.ts`、dict 与相关路由测试通过。

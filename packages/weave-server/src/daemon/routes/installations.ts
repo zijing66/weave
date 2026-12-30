@@ -1,11 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
-import { sendJson } from '../http.js';
+import { readBody, sendJson } from '../http.js';
 import { readMcpRows } from '../../install/mcp-rows.js';
+import type { McpServerConfig } from '@weavecode/harness';
 import { assetSurfaces } from '../../surfaces.js';
 import { readGlobalSkillGroups } from '../../install/global-skills.js';
 import { listGlobalFileAssets } from '../../install/global-file-assets.js';
 import type { AssetAgent, AssetCategory } from '../../watch/types.js';
+import { assertMcpServerName, McpConfigValidationError, normalizeMcpServerConfig } from '@weavecode/harness';
+import { listMcpTools } from '../mcp/client.js';
 
 /**
  * 跨项目安装位置聚合（市场弹层的「已装 N 处」唯一数据面）：
@@ -234,5 +237,54 @@ export async function handleMcpSharedRoutes(
     assetSurfaces().map((s) => [s.harness, s.mcpScopes()]),
   );
   sendJson(res, 200, { shared, scopesByHarness });
+  return true;
+}
+
+/** MCP 连接测试：按草稿配置短连接拉一次 tools/list，只回数量/工具名/耗时，不写盘。 */
+export async function handleMcpTestRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+): Promise<boolean> {
+  if (pathname !== '/mcp-test') return false;
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method not allowed' });
+    return true;
+  }
+  let body: { name?: unknown; config?: unknown };
+  try {
+    body = JSON.parse(await readBody(req)) as typeof body;
+  } catch {
+    sendJson(res, 400, { error: 'Invalid JSON body' });
+    return true;
+  }
+  let name: string;
+  let config: McpServerConfig;
+  try {
+    name = assertMcpServerName(body.name ?? 'mcp-test');
+    config = normalizeMcpServerConfig(body.config);
+  } catch (e) {
+    if (e instanceof McpConfigValidationError) {
+      sendJson(res, 400, { error: e.message });
+      return true;
+    }
+    throw e;
+  }
+  const started = Date.now();
+  try {
+    const tools = await listMcpTools(name, config);
+    sendJson(res, 200, {
+      ok: true,
+      toolCount: tools.length,
+      toolNames: tools.map((t) => t.name),
+      durationMs: Date.now() - started,
+    });
+  } catch (e) {
+    sendJson(res, 200, {
+      ok: false,
+      error: e instanceof Error ? e.message : String(e),
+      durationMs: Date.now() - started,
+    });
+  }
   return true;
 }

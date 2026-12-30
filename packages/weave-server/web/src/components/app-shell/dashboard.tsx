@@ -136,7 +136,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
 
   // 资产装卸 handler 域（安装/卸载/启停/同步），见 useAssetMutations。
   const {
-    handleInstallSkill, handleInstallFileAsset, handleInstallMcp, handleInstallPlugin,
+    handleInstallSkill, handleInstallFileAsset, handleInstallMcp, handleInstallMcpBatch, handleInstallPlugin,
     handleUninstallSkill, handleUninstallFileAsset, handleUninstallMcp, handleUninstallPluginMarket,
     handleCycleMcpEnable, handleSyncAll, handleCyclePluginState, handleUninstallPlugin,
     uninstallSkillSafely,
@@ -390,6 +390,7 @@ export function Dashboard({ onBootReady }: { onBootReady: () => void }) {
                   capabilities={data.installCaps}
                   onInstallSkill={(skill, scope, harness, target) => handleInstallSkill(skill, scope, harness, target)}
                   onInstallMcp={(name, config, scope, harness, target) => handleInstallMcp(name, config, scope, harness, target)}
+                  onInstallMcpBatch={(servers, scope, harness, target) => handleInstallMcpBatch(servers, scope, harness, target)}
                   onInstallFileAsset={(file, scope, harness, target) => handleInstallFileAsset(file, scope, harness, target)}
                   onInstallPlugin={(plugin, target) => handleInstallPlugin(plugin, target)}
                   onUninstallSkill={(name, scope, harness, target) => handleUninstallSkill(name, scope, harness, target)}

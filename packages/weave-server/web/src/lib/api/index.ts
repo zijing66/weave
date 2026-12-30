@@ -211,6 +211,7 @@ export type {
   McpStdioConfig,
   McpHttpConfig,
   McpServerConfig,
+  McpTestResult,
   McpRow,
   ProjectFile,
   InstallationKind,
