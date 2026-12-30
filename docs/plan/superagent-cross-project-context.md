@@ -1,154 +1,189 @@
-# 超级代理跨项目上下文与文件引用设计计划
+# 超级代理跨项目上下文与文件引用设计计划（修订版）
 
-> 状态：**待用户批阅，未经批准不实施**。起草：2026-12-28。本文所列路径、数据结构及权限策略为建议，不是现有行为或已生效裁决；批阅后仍须等待明确实施指令。关联：[Worktree 接入与合并闭环](worktree-delivery-closure.md)。
+> 状态：已按三路只读评估修订并覆盖落档（2026-12-30），**待用户实施指令，未经明确指令不动代码**。
+> 已批准约束：① 首版不隐式削权、不新增只读 token，保留 superagent 既有写权限，只新增上下文与查询能力；② 出厂人设改为托管块写入，块外用户修改保留，并按该仓已接入的全部 harness 装配；③ 首轮可见先以 codex `precreate`（headless 新建会话）验证，其余 harness/启动形态如实标注「下一次可注入事件生效」；④ 接受扩展 harness `PathRefSpec` 抽象能力，由 claude/codex 各自实现绝对路径生成与识别，未支持者置灰。
+> 关联计划：[Worktree 接入与合并闭环](worktree-delivery-closure.md)。文件名 `weave.json` 在本计划中特指**每会话元信息**，不代表仓库其他同名 manifest。
 
 ## 1. 需求与边界
 
-超级代理仓新建会话时可选择关联的多个项目；每个会话有可修改、类似 Orca `bot.json` 的元信息；规则文件指向 `weave.json`，让会话知道如何读取自己的关联项目。选择文件时呈现跨关联项目的全局浏览器，保留现有文件引用弹窗的多选、搜索和行选体验，插入指向目标文件的**绝对路径引用**。超级代理 token/MCP 应能查询其他注册项目；项目列表支持过滤。
+超级代理仓新建会话时可选择关联的多个项目；每个会话有可修改、类似 Orca `bot.json` 的元信息；规则文件通过 weave 的会话上下文能力读取元信息，让会话知道如何访问自己的关联项目。选择文件时呈现跨关联项目的全局浏览器，保留现有文件引用弹窗的多选、搜索、行范围和预览体验，插入指向目标文件的**绝对路径引用**。超级代理 token/MCP 应能查询其他注册项目；项目列表支持过滤。
 
-文件选择器范围是**注册项目集合**，不是开放整台机器任意文件浏览。超级代理项目的文件是固定入口；其他项目在选择器中的展示由当前会话关联列表决定。**关联项目只是选择器过滤和工作上下文，不是权限范围或安全沙箱**：增删关联不授予或撤销权限，不改变会话所属项目，不影响已有 MCP、shell 或其他访问途径，也不自动创建跨项目会话。服务端仍按 caller 现有授权和路径边界处理文件操作。普通会话路径引用行为不变。
+**区分超级代理宿主仓与会话主仓**：宿主仓是已登记为 `superagent` 的内置项目，仍是新会话归属与默认启动 cwd、选择器的固定入口；主仓是用户指定的本轮会话主要工作项目，只是上下文身份，不改变会话归属、实际 cwd 或权限，也不等于 Git 主分支。首版主仓定位到该项目的主工作区。
 
-## 2. 源码现状（设计基线）
+**关联项目只是选择器过滤与工作上下文，不是权限范围或沙箱**：增删关联不授予或撤销权限、不改变会话所属项目、不影响已有 MCP/shell/其他访问途径、不自动创建跨项目会话。服务端仍按 caller 既有授权、项目可用性与真实路径边界处理文件操作。普通会话路径引用行为不变。
 
-- `daemon/server.ts` 认证门：普通项目 Bearer 被限制所属项目/会话；项目标为 `superagent` 后不套这道普通项目范围闸。`caller-scope.ts` 的 `null` 为不裁剪，`[]` 为空集；不能把“无 scope”误解成“只读”。**现状已具跨项目范围，不等于现有能力严格只读**。
-- 超级代理仓内置 MCP 默认使用本机凭据，通知服务另带项目 Bearer；普通项目用项目 Bearer。不同凭据可能赋予不同权限，不能只测试一种后宣称另一种相同。各 MCP 工具及 REST 路由仍有各自行为；跨项目查询链须逐工具核验。
-- 现有 `GET /projects/:id/files` 归项目文件面；`GET /sessions/:id/ref` 和 `POST /sessions/:id/refs/recognize` 按会话最新事件的 harness 生成/识别语法。引用生成当前接收相对路径，认领以所属项目校验；无 hook 事件无法判定文法时返回 409。不能假设现有生成路由已经做了跨项目绝对路径的安全校验。
-- 当前 `FilePicker` 复用项目索引、分层浏览、预览、多选/行范围；项目搜索索引遵循现有 fresh 和后台重建策略。新增功能应复用，而不是复制浏览器/索引。具体文件/目录和行范围由 harness 能力面决定。
-- 同名计划未发现；本稿不声称 Orca 的 `bot.json` 存储位置或规则已取证，实施前应对照其版本与功能，记录区别。
+文件选择器范围是**注册项目集合**（固定超级代理宿主仓 + 当前会话关联项目），不是开放整机任意文件浏览；但「可关联」与「可操作」分属两套判断：关联列表不限制既有权限，未关联也不构成拒绝理由，最终仍由 caller scope 与路径校验裁决。
 
-## 3. 权限与可见性：三层分开
+## 2. 源码现状与评估发现（设计基线）
 
-| 主体/功能 | 查询注册项目 | 文件选择/引用 | 修改及会话控制 |
+### 2.1 现有身份与范围语义（必须按实际规则实现）
+
+- **普通项目 Bearer**：`server.ts` 只在路径匹配 `/projects/:id` 或 `/sessions/:id` 时校验归属；`POST /projects` 不在该闸内，现状可注册任意绝对目录并拿到新项目 token。普通项目的 `scopeProjects=[projectId]`。这是**既有写入口**，本计划不隐式收紧，但必须列入兼容清单并测试。
+- **superagent 项目 Bearer**：`server.ts` 给 `scopeProjects = null`（不裁剪）；`repositories/projects.ts` 对无 scope 返回全量活跃项目；`GET /projects` 响应包含项目 `token`，MCP `list_projects` 后处理才剥离。
+- **superagent 内置 MCP（local token）**：内建仓 MCP 默认写 `x-weave-local` 本机令牌（`rpg/provisioning-files.ts`），`weave-notify` 另带项目 Bearer；`server.ts` 命中本机认证后按 `local-token` 处理。local token 与 dashboard 会话都是**本机全权限**，不是只读。
+- **联邦 peer**：`scopeProjects=null` 表示全部项目，数组为白名单；没有第二层项目 ACL 求交集。项目能否操作还受联邦服务白名单约束。
+- **分享访客**：share cookie 只绑定单个 `shareId`，只能访问该分享会话的数据面，且可 POST 该分享的弹幕；不能查询项目列表、浏览项目文件、写会话配置或控制会话，不是「只读」可一概而论。
+- 仓库**没有项目级 ACL 表**；`projectInScope()` 在无 ALS 上下文时恒为 true，只适用于内部作业/本机 caller，不能把分享或未知身份当全量权限。
+
+### 2.2 必须修正的现状缺口
+
+- `routes/path-refs.ts` 只有会话自身项目、无 caller scope 守卫；生成与识别都把 `path` 当会话项目相对路径，未检查 `targetProjectId`，旧路由也不校验 `kind` 非法值。
+- 路径 containment 目前是词法级 `resolveWithinProject`；`project-files.ts` 的 `dir` 未做根 containment，`project-dir-layer.ts` 直接 `path.join` 后 `readdir`，`..`、symlink/junction 可越界；预览先 `realpath/stat` 后独立 `readFile`，存在 TOCTOU。
+- `api-log.ts` 记录完整 `req.url` 且路径 query 未脱敏；未授权目标若把绝对路径放进 query/错误消息会泄露。
+- `FilePicker`、`useFileSelection`、`useFilePreview` 以相对 `path` 作为选择/缓存键，跨项目同名文件会串预览、误判重复；`sessionId` 是必需入参。
+- `GET /sessions/:id/ref` 要求已有 hook session 并能从最新事件判 harness；新会话（含 codex precreate 后、首事件前）无法用它生成表达式。
+- 现有 `sessions` 仅事件惰性建档；`agent_instances` 绑定无会话上下文唯一约束，`/resume` handoff 用 `force` 覆盖；没有 persistent operation / pending / session context，重复 POST `new-session` 会重复 spawn；既有 pending origin 是按 `(harness, projectId)` 的首条认领，不能承载会话上下文。
+- `precreate` 只在 headless 分支执行，且仅 codex 实现；外部终端、claude、antigravity 均无法在首事件前拿会话 id。codex precreated 会话的 `SessionStart` 可能带 `source:"resume"`，不能当作 `/resume` handoff 拒绝已写好的快照。
+- `hook mirror` 是按项目 token 分片的项目级文件，只含 `pendingTitles/rules/visualizations`，写入失败被吞；没有按会话的上下文快照，也缺少会话保存/删除、项目改名/路径迁移/归档时的重写钩子。
+- codex 采集是用户级 `<CODEX_HOME>/hooks.json`，不是项目级；codex `paneEnvSource='launch'`，`WEAVE_INSTANCE_ID` 上报不可信，首事件绑定主要靠 spawn 时报的 `harnessSessionId`。codex 信任哈希盖住 handler 声明内容、不盖脚本正文：脚本升级不等于要重新确认信任，但首次安装/用户未确认信任仍要用户操作。
+- factory 现状是单 harness 假设：`coordinatorHarness` 只取首个 harness，指令文件/skills/factoryPaths/fingerprint 只覆盖首个 harness；`scaffoldCoordinator` 整份覆盖 `CLAUDE.md/AGENTS.md`；`ensureGitignore` 失败被吞且 `.gitignore` 不在 factoryPaths；`needsFactoryApply` 只看全局 stamp/version/fingerprint，新增 harness 或文件被改不会触发；`writeFileAtomic` 临时名只带 pid；启动 scaffold 是异步 fire-and-forget，只有 outdated 布尔、没有失败原因/重试状态。
+- `purgeSession` 同步删行、无文件删除失败与重试语义；`sessions.removeByProject()` 归档路径绕过 purge；删除会话不触发 mirror 重写；备份包只含 DB/market/uploads，不含本地 context 目录，恢复后同机旧文件可能残留。
+- MCP Apps `ui/update-model-context` 只写入下一次可注入 outbox，不保存上下文，也不能让已结束的工具调用同步等待用户提交；outbox key 不含 callId/revision 会发生覆盖。
+- 现状的 `.weave` 目录会被项目文件浏览/索引直接枚举（ignore 只是着色），把 context 只靠 gitignore 隐藏不够；worktree 启动时 cwd 变化，按 repo `.weave` 存 context 会静默失效。
+
+## 3. 权限与可见性
+
+| 主体 | 项目范围 | 文件选择/引用 | 写与会话控制 |
 |---|---|---|---|
-| 普通项目 Bearer | 仅自身 scope | 仅自身项目与已有接口规则 | 沿用现有归属及工具权限；不因本计划扩大 |
-| 超级代理项目 Bearer | 可查所有**被其他上层约束允许**的注册项目及其查询数据 | 按现有 caller 权限和路径边界；关联列表不构成授权限制 | **现状不自动等同只读**；盘点既有权限，不因新增查询自动授予新写/投递/控制能力 |
-| dashboard 本机凭据 | 沿用现有权限 | 选择器展示超级仓及关联项目；服务端仍按本机凭据的既有权限校验 | 沿用现有能力，危险动作仍按原确认规则 |
-| 联邦 peer | 受 peer scope 和本地授权交集约束 | 不因本地 superagent 放宽 peer 范围 | 沿用联邦操作规则 |
+| 普通项目 Bearer | 自身项目；`POST /projects` 为既有入口 | 仅自身项目与既有接口规则 | 沿用现有归属与工具权限，不因本功能扩大 |
+| superagent 项目 Bearer | `scopeProjects=null`，可查所有活跃注册项目 | caller 既有权限 + 目标项目 scope + 路径边界；关联不参与授权 | 保留既有写能力，不因新增查询自动授予新能力 |
+| superagent 内置 MCP（local token） | 本机全权限 | 同上；新查询 DTO 必须剥离 token | 既有全权限原样保留，不误标只读 |
+| dashboard 本机凭据 | 本机全权限 | 选择器展示宿主仓与关联项目，服务端按本机凭据校验 | 危险动作仍按既有确认规则 |
+| 联邦 peer | `scopeProjects=null` 为全部、数组为白名单，另有服务白名单 | 不因本地 superagent 放宽 peer 范围 | 沿用联邦操作规则 |
+| 分享访客 | 仅绑定 shareId 的会话 | 不能进项目/文件/跨项目选择器 | 仅能访问分享数据面与发送分享弹幕 |
 
-**设计要求**：认证身份、项目 scope、操作类别、会话上下文分别判断；新查询工具显式声明适用角色，服务端按 caller 既有 scope 授权，不能在客户端过滤后将全量原样返回。关联项目只影响会话上下文读取与选择器默认范围，不是文件 API 的授权闸。新增跨项目文件接口仍必须校验 caller 现有权限、注册项目归属和真实路径边界；不能仅凭目标项目出现在 `weave.json` 就放行，也不能因其未关联而额外拒绝。关联范围与 caller 权限相互独立：选择器默认集合为超级仓固定入口加会话关联项目，但是否可操作仍由现有授权决定。项目查询工具可按现有授权列出其允许查询的数据，不从客户端筛选结果推导权限。
+**设计要求**：
 
-**兼容与待裁决**：当前 superagent Bearer 和本机令牌拥有的既有写能力不能被表述为已经限制；本方案不隐式削权，先列出各 MCP 工具与 REST 写入口、实际认证及转发情况，提出兼容影响清单供批阅。若要新增“跨项目只读令牌”或收紧既有写权限，须单独设计并经用户批准；不能靠参数名、UI 或仅使用 HTTP method 假定安全。会话上下文接口用于便利定位和读取，不把请求体中的 `sessionId` 当成权限证明；其身份解析仍须来自服务端已有的 session/instance 记录。
+- 认证身份、项目 scope、操作类别、会话上下文分开判断；新查询工具显式声明适用角色，服务端按 caller 既有 scope 授权，不能客户端过滤后返回全量。共享 `assertCallerProjectScope` 对每个路由显式调用，并逐身份测试；目标项目必须同时满足 caller scope、存在且未归档、真实路径 containment。
+- 新查询接口返回明确 DTO：**不得返回项目 `token`**；错误消息、列表、SSE、日志不得泄露未授权项目的绝对路径；`project.path` 只在调用方有权查看且确需展示时返回。
+- 会话上下文文件、托管块、首轮快照、codex precreate 都只是定位/投送机制，不是授权凭据；模型传入的 `sessionId`/`projectId` 不能作为认证依据。会话身份由服务端已有 session/instance/operation 记录解析。
+- 新功能首版只对超级代理宿主仓的会话开放上下文设置；普通会话的 `GET/PUT /sessions/:id/project-context` 服务端返回 `409 project_context_unsupported`，不能只靠 UI 隐藏。
+- 既有 superagent 写入口（项目/harness 配置、插件、起会话、消息/中断、通知控制、市场安装、启动条目、编排等）保留；要新增只读令牌或收紧写权限须另立设计并经用户批准。
 
-## 4. 每会话元信息与 `weave.json`
+## 4. 每会话元信息与生命周期
 
-### 4.1 主仓确定与元信息
+### 4.1 存储与单一权威
 
-**区分超级代理宿主仓和会话主仓。** 宿主仓是服务端已登记为 `superagent` 的内置项目，仍是本功能中新会话的归属和默认启动 cwd，也是选择器的固定入口。**主仓是用户指定的本轮会话主要工作项目**，是上下文中的项目身份，不改变会话归属、实际 cwd 或权限；「主仓」也不等于某条 Git 主分支。首版定位到该注册项目的主工作区。
+- **持久状态放 SQLite**：`session_project_context`（`session_id` 可空/唯一，`host_project_id`、`harness`、`state`、`revision`、`primary_project_id`、`project_ids_json`、`updated_at`）、`session_project_operation`（`operation_id`、请求摘要、`state`、`instance_id`、`session_id`、错误、过期时刻）、`session_project_pending`（`instance_id`/`operation_id` 唯一、待认领上下文、`expected_session_id`、状态）、删除 tombstone/重试记录。context 不强制外键到 `sessions`，以支持 precreated 状态；认领在事务内用唯一条件更新，重复请求幂等。
+- **物化 `weave.json` 放本机数据目录**：`<dataRoot>/local/session-context/<hostProjectHash>/<sessionKey>/weave.json`（`local/` 档位，本机专属、不进 Git、不随备份迁移；路径由 `db/paths.ts` 统一给出）。`sessionKey` 用 `hostProjectId + harness + 原生会话身份` 的哈希，不能直接拼外来 ID；目录权限 0600/0700。示例字段：
+  ```json
+  {"version":1,"sessionId":"示例","revision":1,"primaryProjectId":12,"projectIds":[12,34],"updatedAt":"2026-12-30T00:00:00.000Z"}
+  ```
+- DB 是 revision/CAS/operation/pending 的唯一权威；`weave.json` 是同一 revision 的只读物化档（写入走临时文件原子替换、同路径串行化；落盘失败标 dirty 并重试，不把写盘成功当成模型已收到）。`projectIds` 有序去重、长度受限；已选但归档/注销/失联的项目保留 ID 并显示不可用状态；注销后重注册不按名称或路径转绑；项目改名/路径迁移由注册表动态解析。
+- 损坏文件/未知 schema 版本保留现场、不自动覆盖；不写未知版本；不因文件名猜项目。
 
-新建和编辑使用同一套规则：没有关联项目就不设主仓（`null`），可直接开始；只关联一个项目时自动选为主仓，并明确显示；关联多个时保留已有且仍有效的主仓，否则由用户或会话内明确表达的意图确定，不按列表顺序、最近使用、当前页面或 Git 分支猜测。保存时主仓必须属于关联列表；编辑移除了主仓就按同一规则处理。外部变化（归档、注销、目录不可用）只标记原主仓不可用，不自动换仓；恢复可用或用户重新选择后才恢复主仓定位。存量会话首次接入默认未配置，但可按第 4.2 节的规则从当前用户指令中的明确项目意图提议配置，不从旧对话、cwd 或最近项目静默反推。
+### 4.2 状态机与原子认领
 
-建议在超级代理仓归口的本机专用目录保存 `.weave/session-context/<安全编码的会话标识>/weave.json`；在既有路径管理中定义落点，并由出厂忽略规则在落盘前排除，不进 Git。会话键按项目、harness 与原生会话身份确定，不能直接拼入外来 ID。文件是单一权威，不复制机器绝对路径、不存 token 或对话。示例：
+- **operation**：`requested → prepared → spawning → spawned → bound → active`；旁路 `failed / cancelled / expired`。一次 operation 绑定一次启动与一份上下文；超时重试先查原 operation 并返回原结果，不二次 spawn；precreate 成功但 spawn 失败标 failed，不把预建 ID 复用给别的启动。
+- **pending**：`pending → claimed`；旁路 `expired / cancelled`。只按 `instance_id`/`operation_id` 唯一认领；仅当操作/实例记录匹配且仍是首次建档时认领；过期由 sweeper 回收。
+- **context**：`precreated → bound → deleting → delete_pending → deleted`。`/resume` handoff 只更新已有 `session_id` 对应 context，不从 pending 拷贝；同实例切换会话绝不继承旧档；并发修改返回 409 + 当前 revision。
+- 空 context、从未写入、恢复后丢失、损坏、未知版本分别有明确状态；不能把「无配置」和「空清单」混为一谈。当前用户消息中的明确项目意图可由规则驱动自动接入，旧对话/cwd/最近项目不静默反推。
 
-```json
-{
-  "version": 1,
-  "sessionId": "示例会话标识",
-  "revision": 1,
-  "primaryProjectId": 12,
-  "projectIds": [12, 34],
-  "updatedAt": "2026-12-28T00:00:00.000Z"
-}
-```
+### 4.3 创建、规则接入与首轮生效矩阵
 
-`projectIds` 有序去重、长度受限；新增只接纳当前 caller 可选的本机注册项目。空数组不回退全量。已选但归档、注销或失联的项目保留原 ID 和不可用状态；注销后重注册不按名称或路径转绑。更名及同一 ID 的路径变动由注册表动态解析。
+- `POST /projects/:id/new-session` 新增严格校验的可选 `projectContext:{primaryProjectId?, projectIds}` 与 `operationId`；非法字段 400，旧调用省略字段保持原行为，显式传入无法接入时返回具体原因与 `codex`。创建响应追加 `projectContext:{state,revision,effectiveAt,operationId}`，不破坏旧字段。
+- 新建弹层提供可选主仓/关联项目预配置；省略则正常启动，由共享规则按当前任务自动接入：规则只依据用户当前消息明确给出的项目 ID/路径/唯一项目名，唯一确定才调用保存工具；多项目主仓不明时不擅自挑选，改为 MCP 选择卡片。规则只引导，不保证模型必然执行，权限仍按 caller scope 校验。
+- 会话详情提供「关联项目」编辑：主仓单选 + 关联多选、搜索/已选过滤、不可用项展示；保存后选择器按新 revision 收窄；已插入文本、历史、排队消息不被静默改写，取消关联不阻止发送；已关联的项目仍须通过权限与路径校验。
 
-首版所有写入经服务端：同会话串行，使用 revision 校验和同目录原子替换；并发修改返回 409 和当前版本。文件供宿主只读，不支持外部编辑并发 CAS。区分「无本机配置」（包括从未写入和恢复时未带回文件，无独立证据不区分两者）、合法空清单、损坏、写失败与未知 schema 版本；损坏不自动覆盖，未知版本不写。备份首版明确不随现有 daemon 备份包迁移该目录，UI 与文档说明还原后可能需要重选；不得拿同路径或同名项目自动补档。手动删除与自动清理共用会话清理入口，落盘删除失败可重试；孤儿 pending 只按已验证的终态或过期且无绑定的实例回收。
+**首轮生效矩阵（不得过度承诺）**：
 
-### 4.2 创建、首次接入、懒建档与清理
+| 形态 | 首轮能力 |
+|---|---|
+| codex headless new-session + precreate 成功 + 用户级 capture 已安装且已确认信任 | 可作为首轮验证（隔离实测后才点亮；`SessionStart source=resume` 不当作拒绝 precreated 快照） |
+| codex headless precreate 失败 | 下一次可注入事件 |
+| codex 外部终端 new-session | 下一次可注入事件 |
+| claude new-session（headless/外部终端） | 下一次可注入事件 |
+| antigravity new-session | 下一次可注入事件 |
+| 所有 `/resume` 恢复 | 下一次可注入事件 |
+| 首版 worktree new-session | 不支持首轮（后续随 rootId/worktree 设计再评估） |
 
-**首次接入链路必须单独闭环**：
+创建响应与 UI 必须分别显示「元信息已保存 / hook 已读出 / 模型支持的生效时机」；没有运行时证据时只显示「已保存，待下一次可注入事件」，不得用「daemon 写盘成功」冒充「模型已生效」。
 
-1. daemon 首次启动或升级时，经现有 `startup-lifecycle` 和独立的出厂内容机制物化 Superagent 宿主仓与稳定规则。**当前 factory 是异步触发，且会整份替换选中 harness 的出厂指令文件，不是托管块更新**（`rpg/provisioning.ts`）；实施前须设计保留用户修改的迁移及多 harness 规则装配，不能假设当前行为已满足。新功能明确就绪/失败/重试状态，规则未就绪时不声称首轮已接入。忽略项是写上下文前的硬前置：现有部分 gitignore 失败会被吞掉、也无法取消已跟踪文件，须显式验证与报告，不能只信 factory stamp；已跟踪的用户内容不自行删除或移出版本库。旧 token 与用户自建文件不碰。
-2. **规则驱动的自动接入优先**：Superagent 的共享规则指导会话在首次处理项目任务时查询已注册项目，依据用户当前消息中明确给出的项目 ID、路径或能唯一匹配的项目名识别目标；用户明确指定主仓/关联项目且结果唯一时，调用会话上下文写入口保存并读取返回的 revision。仅有一个明确的任务项目时可将其设为主仓；多个明确项目但主仓不明时不擅自挑选。无明确项目意图时保持未配置并正常对话，不从旧对话、cwd 或最近项目静默反推。规则只引导行为，不保证模型必然执行，权限仍按调用者既有权限验证。
-3. **MCP 交互卡片补足歧义**：项目名不唯一、多项目主仓不明或用户要求挑选时，由 Superagent 调用会话上下文 MCP 工具呈现可搜索的项目多选和主仓单选卡片；提交前展示选择，用户确认后由服务端校验并持久化。取消或不提交不改变原配置，也不阻断普通聊天。卡片属于一次工具调用的独立实例，旧实例只读；卡片与其他入口共用第 6.4 节的保存和续投链。用户明确指定当前任务的目标项目时由模型直接调用保存工具，其同步结果可用于当前工具调用链，不依赖卡片异步提交。
-4. 新建会话时 dashboard 创建弹层提供**可选**预配置，不把人工选择作为启动前置。用户预先选择时，校验后随创建请求提交；未选则正常启动，由共享规则按当前任务自动接入或按需出卡。若宿主原生 session ID 可在 spawn 前 `precreate` 得到，则先创建会话档再启动；若只能从 instance ID/可信首个事件得到，则先持久化 pending 上下文并绑定唯一 instance，再由该实例的可信建档事件原子认领。上下文写入成功之前不得声称首条 prompt 已带有主仓。
-5. **要让首轮看见主仓，不能等待首轮事件异步入库。** 新建时若用户预配置了上下文，支持首轮的路径须在放行输入前写好会话档或唯一实例的 pending 档，并物化供 hook 本地同步读取的上下文快照（复用项目 hook 镜像，不同步回调 daemon、不新增轮询）。hook 优先按载荷中的原生会话身份取快照；尚未绑定时，仅在能力面确认 hook 运行于该实例进程树、且仍是该实例首次建档时才允许按实例取 pending。认领后只认会话身份，禁止 `/resume` 时继承旧实例的 pending。不能证明首轮可用但能后续绑定的，明确标为「下一次可注入时生效」；连绑定都不可靠的启动形态，不接收新建时提交的上下文，可等真实会话卡出现后再编辑选择器。仍可正常新建和聊天，不靠时间猜。
-6. 创建失败、取消、绑定超时、重复/冲突事件和 daemon 重启都有持久状态；只重试同一 operation，不按时间或项目猜新会话。绑定后 `weave.json` 与原生 session ID 一一对应，`/resume` handoff 只按已有会话身份更新，不复制到另一会话。
+### 4.4 Hook 注入与 mirror 快照
 
-会话详情可编辑主仓与项目列表：展示已选、主仓、不可用项、过滤搜索与保存冲突；保存后选择器立刻按新 revision 收窄。关联项目只影响选择器和上下文说明：已插入文本、历史记录、已有排队消息不被静默改写，也不因取消关联阻止发送；新选择仍须通过 caller 既有权限与路径安全校验。会话删除时清理其元信息；项目归档/注销保留标识并显式失效，不按新项目重用 ID。恢复/备份与会话保留策略应一致；本机档不随仓迁移时，UI 和文档须明示。
+- `HookMirrorDoc` 加向后兼容的可选 `sessionContexts`：按 `hash(sessionId)` 键保存服务端已解析的 `{revision, asOf, primary:{id,name,root,available}, projects:[{id,name,root,available}]}` 或至少可读的简短上下文；同时保持旧版本字段与旧 harness 兼容。快照由服务端物化，包含 `asOf` 并明确是保存时快照、不是实时权限证明。
+- hook 读取顺序：已知 session id 的 `sessionContexts` 快照优先；codex 只依赖 precreated session id（env 不可信）；首版不对 claude/antigravity 开放「按实例 pending 兜底」。`/resume` 只查真实 session id 的上下文，绝不读 pending。
+- 快照刷新点：上下文保存/删除、项目改名/路径迁移/归档/注销、宿主项目 mirror 重写。mirror 写入必须可验证；写失败要让上层感知并把能力降级为「下一次可注入」，不能静默失败仍声称首轮可用。hook 脚本更新需同步更新已安装脚本（claude 项目级、codex 用户级 capture 分开处理）。
+- codex 三种状态分开呈现：`scriptVersionBehind`（脚本旧）、`captureInstalled`（capture 是否安装）、`hooksTrusted/unknown`（首次需用户在 codex 确认，weave 不代签）；信任哈希不覆盖脚本文本，脚本升级不强制重新信任。
 
-### 4.3 规则如何指向正确会话文件
+## 5. 出厂规则、托管块与多 harness 装配
 
-超级代理仓的出厂规则文件只写**稳定、通用**的查找约定：通过 weave 的会话上下文能力读取当前会话的 `weave.json`，按其中项目 ID 使用服务端查询，不在共享规则中写死某一会话路径或 token。共享规则会被多个会话并发读取，不能把“当前会话”写成一个会互相覆盖的仓根文件。
+- **托管块**：指令文件（`CLAUDE.md`/`AGENTS.md` 等）用显式标记块（如 `<!-- weave:managed:start/end -->`）写入人设与规则，块外用户修改不动；旧版整文件人设仅在内容与旧出厂文本匹配置换时迁移，用户改过的内容保留并显示待处理提示。README 等其余出厂文件保持既有覆盖策略，单独列明。
+- **多 harness 目标清单**：按该仓实际接入的 harness 集合生成 desired manifest：逐 harness 指令文件写同一托管块（codex/antigravity 共用 `AGENTS.md` 时去重只写一份并注明覆盖 harness）；skills 按各 harness 的项目 skill 根分配；capture 通过 harness 能力面安装/检查（claude 项目级，codex 用户级 hooks/trust，antigravity 按其能力面）；不再只处理 `coordinatorHarness(dir)[0]`。
+- **factory 就绪/失败状态**：持久化 `ready / applying / failed(error) / outdated` 与每文件 desired/applied 哈希；`needsFactoryApply` 需覆盖文件缺失/被改与 harness 集合变化；提供重试入口（沿用 `refresh-factory`）并保留失败原因；`writeFileAtomic` 随机临时后缀并同路径串行化。
+- **硬前置**：写上下文/宣称首轮前校验出厂规则块、capture/trust 状态；`.gitignore` 等忽略项实际生效、目标路径未被跟踪；已跟踪文件只报告不自动 `git rm`。忽略项与 `.gitignore` 纳入 factoryPaths/出厂提交白名单；失败可重试并进失败状态，不吞错。
 
-server 依据已有可信实例/会话绑定解析当前文件；通过已有 hook 上下文注入或 spawn 的会话专属环境变量向会话提供文件定位，具体方式按 harness 可注入能力、事件的实际载荷与生命周期实测决定。上下文定位是功能正确性，不是身份认证或新增访问控制：不引入会话级授权凭据，也不因关联与否扩大或收紧 token 权限。
+## 6. 跨项目路径引用与选择器
 
-**如何生效**：读取当前文件中的 `primaryProjectId` / `projectIds`，通过已有获授权的项目查询面解析项目名与当前注册根，在模型可见的上下文里明确标识“主仓：名称、绝对根路径”和其他关联项目；主仓为空/不可用时明确说明，不冒充宿主 cwd 已切换。保存修改后通过既有 SSE 更新选择器；模型侧在下一次可注入事件读取最新 revision 并刷新简短上下文（规则文件说明文件可随时重读），不声称能修改已开始回合的上下文。多项目并发会话各用自己的文件与 revision；当前会话的主仓切换仅改变后续上下文，不改宿主 cwd、不搬动文件、不代切 Git 分支。未实测支持首轮注入或变更后续投的 harness 必须明确标注，不以 daemon 写盘成功冒充模型已收到。
+### 6.1 引用目标模型
 
-出厂规则引用 `weave.json` 及规则变更拟按 factory stamp 管理；**托管块和多 harness 无损迁移是待实施的新增设计，不是现有保证**。配套内置 MCP/skill 说明经 `weave-ai-context` 核查。文件名 `weave.json` 此处指**每会话元信息**，不与仓库既有其他同名 manifest 混为同一文件。
+- 统一目标身份为 `{projectId, rootId?, relativePath, kind, lines}`；`rootId` 保留给已登记 worktree，首版只支持主工作区（传其他 root 返回 409 说明）。服务端从已登记项目根拼接真实绝对路径；绝不让 Web 提交任意系统绝对路径作为权威输入。
+- `kind` 只接受 `file|dir`，非法值 400；行号必须正整数、`end >= start`，非法 400；旧相对引用保持原有「生成不要求路径存在」语义，新的跨项目生成/识别才按权限与存在性校验。
 
-## 5. 选择器与绝对路径引用
+### 6.2 `PathRefSpec` 加性扩展
 
-### 5.1 交互
+- 保留现有相对 `expression`/`recognize` 输出与行为；新增能力字段（如 `absolute: boolean`）与入参模式（如 `base:'project'|'absolute'`）或等价新方法；`RecognizedRef` 可带 `base`、绝对模式由服务端补 `targetProjectId`。能力矩阵新增 `pathRefAbsolute`，仅 claude/codex 实现；antigravity 仍无 pathRefs 时置灰并给原因。
+- claude/codex 各自实现绝对路径生成与识别，覆盖空格、Unicode、Windows 盘符/反斜杠/UNC、冒号、`#` 行号；修复 codex 含空格 expression 与宿主实际插入形状不一致的问题；为每个 harness 增加 `recognize(expression(x))` 往返测试，锁定旧相对输出、区间与顺序不变。绝对识别只在服务端映射到调用方可访问注册项目且文件存在时返回胶囊，避免任意 `/usr/bin` 文本被误识别。
 
-- 新建或编辑关联时，项目列表支持名称/路径搜索、已选筛选、多选；可显示归档/不可用状态但不可加入不可访问项。可选列表受调用者权限过滤；无关联项目时仍保留超级仓固定入口，并明确提示「其他项目需先关联」，不把空关联误报为无权访问。
-- 打开原引用弹窗后显示固定超级仓与关联项目，标明主仓；首次打开默认浏览可用的主仓，未设主仓或主仓不可用则浏览超级仓并显示原因。用户在已打开的弹窗中主动切换项目后，不因其他窗口保存而抢焦点；当前项目被移除时才回落到可用主仓或超级仓。在所选项目内保留目录、搜索、预览和行范围；跨项目选择按 `{projectId, relativePath}` 区分并保留顺序及各自的行范围。取消关联不清空已选条目，插入时仍按实际权限与文件状态校验。保留原有触屏/键盘行为和共享 FilePicker；项目同名时显示可辨识路径。
-- 多项目索引按项目复用既有缓存、分批及并发限制；选择器打开时按现有 `fresh` 约定旧账先出、后台刷新，不为每个会话重复建索引，也不引入全仓 watcher/轮询。预览与引用失败逐项反馈，不静默丢选择。
+### 6.3 路由、校验顺序与错误语义
 
-### 5.2 API 与防越界
+- 新增 `POST /sessions/:id/path-ref`（请求体 `targetProjectId/relativePath/kind/lines`）与扩展 `POST /sessions/:id/refs/recognize` 的映射结果；无会话 id 的创建期用 `POST /session-context/pending/:instanceId/path-ref` 或 `POST /session-context/operations/:operationId/path-ref`（服务端按 pending/operation 记录中的 harness 与 caller 权限解析，客户端不能传任意 harness 冒充会话文法）。旧 `GET /sessions/:id/ref` 保持相对路径兼容，不记录敏感 query。
+- **校验顺序（失败即拒，不回退）**：认证/身份 → 会话归属与 caller scope → 目标项目 scope → 项目存在且未归档 → 取项目根 → 真实路径 containment → 校验类型/行区间 → 生成/读取。错误表至少覆盖：400（非法 projectId/相对路径/绝对路径/盘符/UNC/NUL/控制字符/kind/行号）、401、403（无 scope，不泄露存在性）、404（会话/项目不存在）、409（归档/失联、无法判 harness、嵌套项目歧义、worktree 不支持、revision 冲突）、413/415（大小/类型）。嵌套项目以显式 `targetProjectId` 为准，绝对识别落多根时要求选择或 409，不自动猜最深根。
+- **共享真实路径解析器**：修正 `dir=..`、绝对路径、盘符/UNC、Windows ADS 冒号、空段、控制字符、symlink/junction 穿透；浏览、搜索、刷新、预览、引用生成全部走同一模块；预览用打开后的句柄 `fstat`/句柄校验减小 TOCTOU，无法完全原子的平台把剩余风险写入文档与测试。未授权目标不返回根路径，日志对路径 query/body 脱敏，500 不原样回显内部路径。
 
-建议沿用会话路径引用入口，新增语义参数 `targetProjectId` 与项目内相对路径，而非让 Web 提交任意绝对路径；服务端先验证 caller 现有权限、目标注册项目及会话文法上下文，**不把关联 revision 或是否关联当权限条件**。服务端从已注册的项目根拼接相对路径，规范化并验证真实路径位于该根内：拒绝 `..`、路径前缀混淆、Windows 驱动器/UNC 混淆及 symlink/junction 穿越；对不存在、断链、不可读或目标非文件/不支持目录的情况明确失败。实现须考虑检查到读取之间的文件替换（TOCTOU），以平台可支持的安全打开/句柄验证方案处理；不保证无法实现的跨平台原子性，评审及测试列出剩余风险。不得因为用户有项目 token 就把任意系统绝对路径当作引用目标。
+### 6.4 跨项目选择器（复用现有 FilePicker）
 
-生成表达式时服务端把校验后的**绝对路径语义**传给目标会话的 `PathRefSpec`；表达式包装、转义、空格、行号及可支持性归 harness 面，Web 只插入不透明字符串，不能自行拼 `@` 或路径语法。实际支持绝对路径的宿主才可用：补能力描述或抽象入参，逐宿主做隔离实测；不支持则置灰并解释，不伪造相对路径当成绝对路径。文件是绝对路径不代表表达式必为裸路径。
+- `PickItem/PickTarget` 增加 `projectId` 与 `rootId`；勾选、行选区、预览缓存、`focusPath` 的键全部改为 `projectId + rootId + path`；切换项目保留已选（跨项目），清空当前目录/搜索/行选区并取消或丢弃迟到预览响应；提交按每条目标身份生成表达式，不使用当前浏览项目替代。
+- `FilePicker` 接收 `projects:[{projectId,name,rootId,rootLabel,available}]` 与 `activeProjectId`，项目列表受 caller scope 过滤，默认主仓/宿主仓；同名项目展示可辨路径；移动端增加项目列表与浏览器之间的返回栈；保留原有搜索、预览、多选、行范围、触屏/键盘行为与 `FilePicker` 共享组件，不复制第二套浏览器。
+- 创建期无 session id 时，选择结果先保存为 pending 目标；用户提交创建后经 operation/pending 入口解析引用，绑定真实 session id 后重试；UI 显示待解析/待生效，不伪造 session id，也不把未解析引用当成功。
 
-粘贴/编辑回填时按同一 harness 文法识别绝对路径，再在服务端映射到**caller 按既有权限可访问的注册项目真实根**、验证存在性与类型；关联与否不参与授权。多个嵌套项目匹配时以明确 targetProjectId 或唯一规则裁定，歧义时要求选择，不猜。旧普通项目相对引用语义保持不变。路径本身不得泄露到非授权 caller 的列表、错误消息或日志；API 日志避免记录带敏感路径的 query，必要时使用遵循既有路由约定的安全请求体方案并审计脱敏。
+## 7. API、MCP 与前端状态
 
-### 5.3 worktree 交互
+### 7.1 REST 契约
 
-项目根和会话当前 cwd/worktree 是不同对象。关联的是注册项目 ID；在关联项目有多个 worktree 时，选择器应清晰标示主工作区及经 Worktree 服务登记、且用户当前可访问的工作树供选择，不将未经验证的任意路径当成工作树；引用指向被选文件的实际绝对路径。工作树被删除/重建后旧引用不得自动换指新文件，需重新选择。具体 worktree 是否纳入第一批以关联计划身份模型和安全校验就绪为前置，未就绪时显式只支持主工作区。
+- `GET/PUT /sessions/:id/project-context`：PUT 携带 revision，CAS 原子写，冲突 409 + `{currentRevision}`；未知会话 404、字段非法 400、磁盘/规则准备失败返回可重试原因；仅 superagent 宿主会话开放，其余 409 `project_context_unsupported`。pending/operation 使用独立实体入口（`GET /session-context/pending/:instanceId`、`GET /session-context/operations/:operationId`），未建档返回 `precreated` 状态，不伪装成普通 session 行。
+- 返回配置状态、revision、主仓/关联项目动态名称/根路径/可用状态与 `effectiveAt`，不返回 token；因 caller scope 不可见的项目只显示不可用提示、不泄露路径。
+- `new-session` 的 `projectContext`、`operationId` 严格校验并进创建 operation；旧字段与旧调用方兼容。
 
-## 6. API、状态与首次生效契约
+### 7.2 MCP 工具与卡片
 
-### 6.1 入口与错误反馈
+- 在 `weave-sessions` 增加语义工具（沿用现有动词_名词风格）：`get_session_project_context`、`save_session_project_context`、`request_session_project_context`（卡片触发，带 `_meta.ui`；保存工具声明 `visibility:['model','app']` 或等价，供卡片内部调用）。同步更新 `SESSIONS_TOOLS`、`toolRequest` 分支、资源清单、registry 工具数量/路由对账测试与 AI 文档。
+- 卡片「保存」必须走 app-visible 的保存工具/`widgets/tool-call`，服务端校验宿主附带的 `server/resourceUri/callId` 实例绑定、revision 与幂等；成功封口实例，重复提交返回同一结果，旧/已提交卡片只读。`ui/update-model-context` 只负责下一次注入投递，不当作保存或同步回执；outbox key 含 `callId` 或 revision，避免卡片互相覆盖。首版不要求「同回合续行」，保存成功与模型收到分别显示，未收到时显示「已保存，下一次可注入时生效」。
+- 卡片和读取工具对普通 caller 返回其 scope 内项目，不返回全量后让前端过滤；`list_projects` 增加可选名称/路径过滤参数（扩展现有工具，不另建重复列表工具）。
 
-- 创建继续走 `/projects/:id/new-session` 和其共享执行核，新增可选 `projectContext: { primaryProjectId, projectIds }`。REST、Web 与既有 MCP 创建工具同步声明，其他创建调用省略字段仍按原行为；显式传入却无法接入时返回具体原因，不静默丢字段。创建 operation ID 绑定一次启动和一份上下文，超时重试先查询原 operation，不再 spawn 第二个实例。
-- 会话编辑建议走 `GET/PUT /sessions/:id/project-context`，使用已有实体归属授权。PUT 携带 revision，服务端一次验证主仓和项目集合、原子写入；未知会话 404、字段非法 400、版本冲突 409，磁盘与规则准备失败返回可重试原因。未建档实例另用明确的 instance 实体入口及已登记的 projectId/harness，禁止把 instance ID 冒充 session ID。
-- 返回配置状态、revision、主仓及关联项目的动态名称/根路径/可用状态。元信息已保存、hook 已读出、模型支持的生效时机分别反馈；没有运行时证据时只显示「已保存，待下一回合读取」，不伪造「模型已生效」。因 caller scope 不可见的项目仅出不可用提示，不泄露路径。
-- 关联项目编辑入口放会话对话头部现有操作菜单，文案为「关联项目」，内含主仓单选；新建和编辑共用同一个项目选择组件。普通会话不出现该设置。
+### 7.3 Web 状态
 
-### 6.2 一次新会话的完整顺序
+- 新建/编辑共用项目选择组件；会话对话头部现有操作菜单增加「关联项目」与主仓单选；普通会话不出现该入口。
+- TanStack Query 按真实 session 或 pending/operation 分键，绑定完成时取消/丢弃旧 pending 查询，SSE 失效只在上下文、绑定、删除、项目变化时按既有 `sessions/projects` 失效域刷新；不新开 SSE、不新增轮询。
 
-1. 服务端从已登记的 Superagent 项目行取得宿主 projectId 与真实根，默认 cwd 沿用宿主根；主动启用 worktree 时由关联计划确定实际 cwd。
-2. 创建弹层提供可选的主仓及关联项目预配置。省略时正常启动，首次项目任务由共享规则引导自动接入。项目列表复用既有查询及名称/路径过滤，首版支持本机注册项目的主工作区。
-3. 提交了预配置时，按第 4.2 节完成能力检查、operation/pending 持久化和确定性绑定，准备首轮快照。首轮 hook 本地读取已准备的快照，异步 ingest 随后认领真实 session ID。预建失败后重新计算支持状态，并反馈实际生效时机。
-4. 未预配置时，模型通过稳定规则获得会话上下文工具的使用方法和当前会话定位。收到明确项目任务后，查询注册项目并匹配用户意图，唯一确定时调用保存工具。同步工具结果返回主仓、关联项目、实际 cwd、动态项目根、配置定位及 revision，模型读取目标仓有效规则后继续当前任务。
-5. 有歧义或用户主动要求选择时，模型调用 MCP 卡片。用户提交后服务端保存配置、更新选择器、发布后续可读取的上下文。异步卡片结果的续行按第 6.4 节处理，状态显示保存及上下文待读取的实际进展。
-6. 文件浏览默认定位到可用主仓。引用由服务端解析目标项目并交给 harness 生成表达式。后续编辑先原子保存，再更新镜像与 SSE 失效；同步失败保留已保存 revision，重试读取该 revision 并重新发布。
+## 8. 清理、备份与恢复
 
-上下文除了项目根，还给出当前实际 cwd，提示模型对目标仓使用明确 cwd/绝对路径执行操作。主仓的项目规则、目标子目录规则仍须由宿主适配的发现约定读取；设置 `primaryProjectId` 本身不能证明那些规则已被模型加载。上下文应要求修改目标文件前读取对应有效规则，不能将超级仓规则冒充业务仓规则。主仓切换不触发宿主重启或工作区切换。
+- `purgeSession` 接入上下文清理结果：文件删除失败转 `delete_pending` 并保留 tombstone 重试，成功后删会话行；sweeper 回收过期 pending/precreated 与孤儿 context；`sessions.removeByProject()` 路径同样清理 context。
+- 会话删除/上下文删除后立即重写对应项目 mirror，确保旧会话语义快照不再注入。
+- context 放 `local/` 不随备份包迁移；备份恢复时不能让同机旧 `local/session-context` 文件静默重新绑定恢复出的旧 session id：恢复流程需以备份 epoch/隔离区处理（或显式清除/迁移）并在 UI 显示「未配置，需重选」，不得按同名/同路径自动补档。覆盖测试：恢复后 session 行存在但文件缺失、文件存在但 DB 旧、session id 冲突、项目 id 变化。
 
-### 6.3 Hook 升级、恢复与失效
+## 9. 分阶段实施与交付门槛
 
-- 当前生成的 hook-handler 先写 inbox，再本地组装 `additionalContext`，不会同步等待 daemon ingest（`weave-harness/src/claude/capture.ts`，共享生成器）。因此新增读取逻辑必须更新已安装脚本；只升级 npm 包、写 mirror 或改出厂人设不足以让旧脚本执行新逻辑。
-- 内置 Superagent 仓复用其出厂 capture/init 装配刷新 weave 管理的脚本和声明；若某 harness 要求用户确认 hook 信任，则显示其原有确认步骤，在确认前只提供可用的选择器能力，不代签或误报注入成功。普通项目是否需要重跑 init 按既有 needsInit/initVersionBehind 提示，不借本任务改其配置。
-- 多 harness 逐一装配指令文件、采集与能力；共享规则文件去重并保护块外内容。旧活会话可能缓存规则，升级后在下一支持事件重新提供定位和简短说明；无即时注入能力时提示恢复会话后生效，保持已有聊天可用。
-- daemon 重启只恢复文件和确定性绑定、重建可弃镜像，不自动启动/重启会话。恢复已知 session 时在新实例 spawn 前装载其配置；同实例切到其他 session 必须换用新会话档，绝不继承旧清单。无配置按未配置显示，损坏/未知版本保留现场供修复。
-- TanStack Query 的上下文查询按真实 session 或 pending instance 分键，不能只按宿主 projectId。复用现有 `sessions`/`projects` 失效注册刷新上下文、项目目录和主仓可用性，推送遵守原有 caller scope 和对话窄流范围；不新开 SSE 或轮询。多窗口保存时全部重读配置，取消旧项目预览请求或丢弃迟到响应，已选引用保留自己的目标身份。
-- 手动删除、自动过期走 `session-purge` 公共清理；配置文件删除失败留待重试，恢复时不可被旧 mirror 重新认领。备份及还原覆盖第 4.1 节明确的「不随现有备份包迁移」口径，并有 UI 提示和隔离测试。
+1. **P0 契约与安全底座**：统一真实路径解析器、身份/scope 守卫、DTO 剥离 token、日志/错误脱敏；`PathRefSpec` 加性绝对路径契约与能力字段；修正 `dir`/symlink/TOCTOU；旧相对引用回归测试。
+2. **P1 上下文持久化与生命周期**：DB 表/文件物化、revision CAS、operation/pending 原子认领、状态机、清理 tombstone、备份恢复隔离；先证明并发不串档、重复创建不重复 spawn。
+3. **P2 出厂规则与多 harness**：托管块、旧整文件迁移、desired manifest、factory 就绪/失败/重试、ignore 硬前置、capture/trust 状态、随机临时文件与串行写。
+4. **P3 首轮垂直切片**：`new-session projectContext`、operation/pending 绑定、codex headless precreate 首轮快照与 mirror 注入、hook 更新；其他 harness/形态只返回「下一次可注入」；隔离环境验证后再点亮首轮标记。
+5. **P4 跨项目选择器与引用**：选择器身份键/项目切换/预览竞态、POST ref/recognize 与 pending/operation 解析入口、claude/codex 绝对路径实现、移动端与键盘回归。
+6. **P5 MCP 与卡片**：三工具、app-visible 保存、callId 幂等、outbox key、`list_projects` 过滤、registry/对账/e2e 测试。
+7. **P6 全量验收与文档**：运行根/各包/web tsc、定向 vitest（`--maxWorkers=1 --dir` 主工作区）、隔离根测试；同步 `weave-ai-context`、`weave-tips`、CLAUDE.md 站立规则、ARCHITECTURE-DETAIL、DECISIONS 与 FEATURES/CHANGELOG。
 
-### 6.4 MCP 选择卡片与续行契约
+## 10. 验收矩阵
 
-- 建议复用 `weave-sessions` 与既有 MCP Apps 桥，增加当前会话上下文读取、保存和打开项目选择卡片的语义工具；具体工具名及与既有工具复用方式在实施时对账，不另建一套配置权威。当前会话身份须从可信会话/实例绑定确定，不把模型提供的 sessionId 当认证凭据；无法确定时如实报错，不写入别的会话。
-- 卡片列出当前 caller 可访问的注册项目，支持搜索、多选、主仓单选，回显现有 revision。提交走同一服务端写入核与权限/并发校验，冲突提示重新加载；`callId` 绑定当前实例，旧卡片、已提交卡片不可再次提交，重复请求幂等。失败保留选择，取消不修改原配置。
-- **现有能力与时机**：卡片通过 `ui/update-model-context` 写入 outbox，现有实现只在下一次可注入事件交付，不会让已经结束的 MCP 工具调用同步等待用户提交。卡片保存成功与模型已收到是不同状态。当前回合如已结束，UI 明确显示「已保存，下一次可注入时生效」，用户可继续发消息；不自动发送消息或模拟用户确认。是否有可靠同回合续行方式须隔离验证后再纳入能力面，不把它作为首版闭环前提。
-- 规则驱动自动保存与卡片手工提交共享同一配置文件、revision、路径解析和校验；配置持久化后模型能通过读取工具主动取最新 revision。镜像和卡片上下文不得向其他会话泄露，也不得把关联列表当权限依据。
+- **身份与 scope**：普通 token、superagent token、local token 经内建 MCP、dashboard、peer `null`/数组、share cookie 分别测单项/列表/错误文本；普通 token 的 `POST /projects` 既有行为列入清单；`targetProjectId` 越 scope 拒绝，未关联但 scope 允许放行，关联但 scope 不允许仍拒绝；新接口响应无 `token`、无未授权绝对路径；日志/SSE/错误不泄露路径。
+- **元信息与并发**：无配置/合法空清单/单项目/多项目/主仓删除/归档/注销/路径迁移；revision CAS 冲突、并发新建同项目同 harness、重复 operation、precreate 后 spawn 失败、daemon 重启、实例冲突、`/resume` handoff、删除/过期不串档；mock 时间与隔离 DB。
+- **首轮与 hook**：按 §4.3 矩阵逐 harness/启动形态验证实际生效时机；factory 失败/重试、旧整文件迁移、用户编辑保留、多 harness 共用 `AGENTS.md` 去重、codex capture 未装/trust 未确认/脚本旧版本三态、mirror 写失败降级、旧会话下一注入时机。
+- **路径安全**：`dir=..`、绝对路径、Windows 盘符/UNC/反斜杠/大小写/ADS、symlink/junction、NUL/控制字符、文件消失/替换/改目录、归档项目、根移动、嵌套项目歧义、目录/行范围、二进制；旧普通项目相对引用/识别全量回归；不支持绝对路径的 harness 正确置灰。
+- **选择器与 UI**：同名文件跨项目预览不串、切换项目保留已选且清当前目录、迟到预览取消、多选顺序与行范围、移动端/桌面/触屏/键盘、无 sessionId 创建期待解析与绑定后重试、普通会话不出现入口。
+- **MCP 与卡片**：保存工具 app-visible、callId 绑定与幂等、旧/已提交卡片只读、`ui/update-model-context` 不冒充保存、outbox 不互相覆盖、保存后未到注入时文案准确、`list_projects` 过滤与 scope。
+- **清理/备份**：`purgeSession`/归档/自动清理/文件删除失败重试、mirror 同步清除、backup 不含 context、恢复后旧文件隔离与 UI 显示、tombstone 回收。
 
-## 7. 分阶段实施
+## 11. 剩余风险与后续项
 
-1. **基础事实**。在隔离环境分别核验普通项目 Bearer、Superagent Bearer、本机凭据和联邦 peer 的既有查询链；确认 factory readiness、所有已接入 harness 的规则文件和 hook 刷新方式。
-2. **元信息与主仓**。实现存取、revision、operation/pending 认领、生命周期清理和动态项目解析。先证明首轮快照可读、并发不串档，再开放对应能力标志。
-3. **路径与上下文**。扩展相对/绝对路径能力及反向识别，完成真实根校验；逐宿主验证首轮、修改后、恢复后收到的主仓/路径与规则定位。server/web 仅按语义能力装配。
-4. **Web 与 MCP**。创建/编辑共用项目选择器，完善跨项目多选、首开主仓、预览迟到保护和 SSE 失效；MCP 查询不按关联过滤，创建工具同步新字段与限制说明。
-5. **验收与文档**。核对出厂内容指纹、MCP 描述、`weave-ai-context`、`weave-tips`，隔离验收通过后再同步站立规则、架构细则和裁决记录。功能实施及提交仍等待用户明确指令。
-
-## 8. 验收矩阵
-
-- 普通 token、superagent token、本机凭据、联邦 scope 四种身份分别跑单项与列表查询：普通 token 不能跨项目，superagent 查询覆盖允许项目，peer 不因 superagent 而突破共享范围；列出并对照所有既有写入口，不伪称已收紧。
-- A/B 会话各展示自己的选择器集合及主仓，空集合只显超级仓；未关联不构成授权拒绝。取消关联不清空已选条目、不改历史或草稿、不拦已排队消息；既有 caller 权限、项目实际可用性与路径边界仍受检验。并发修改返回冲突。
-- 首次装机、升级、已有及新建会话分别验证：factory 失败/重试、指令文件多 harness 装配、用户内容保护、已安装 capture 更新、hooks trust 未确认状态、旧会话下一注入时机，以及新会话首轮之前是否拿到主仓上下文。不能让首轮取到上下文的形态不得标成首轮支持。
-- 主仓：零项目、单项目、多项目显式选择；删除主仓、归档/注销、路径迁移；界面、`weave.json`、模型实际收到的上下文三者一致。切主仓后下一可注入事件收到新 revision；不改 cwd/权限/Git 分支，不承诺修改运行中的回合。
-- 首装和升级：新仓出厂规则及忽略项先就绪再写上下文，ignore/规则写失败有状态可重试；多 harness、用户编辑的出厂文件及已跟踪路径保护、原有 token 不变。历史会话显示未配置，不根据历史猜主仓；恢复会话重新找到自己的档。
-- 预建 ID、first-turn 延迟、预建失败、并发创建、实例冲突、`/resume` handoff、启动失败、重复事件、重启恢复、会话删除都不会丢上下文或认领给其他会话；逐 harness/启动形态验证真实首轮生效时间与后续注入。
-- 文件名含空格/Unicode/特殊字符、Windows 盘符/UNC、大小写、symlink/junction、`..`、嵌套项目、目录、行范围、二进制、文件消失/替换；跨项目多选按顺序插入且语法由 harness 生成。无法证明安全的路径拒绝，不向调用方泄露未授权目录。
-- 普通项目既有相对引用/反向识别无回归；绝对路径能力不足或未识别 harness 有准确提示；移动与桌面多选、项目切换、项目过滤及预览可用。
-- 运行根/相关包及 web TypeScript 与定向 vitest（主工作区 `--dir`、单 worker）；所有文件及凭据使用临时隔离根。真实 daemon 由用户手动启动，未经授权不写真实项目与超级代理仓。
+- Windows junction/reparse point 与「生成引用后宿主异步读取」无法完全消除 TOCTOU，平台差异与剩余风险需在评审/测试中列明。
+- 规则驱动自动接入依赖模型遵守共享规则，不保证必然执行；无法确定时保持未配置并正常对话。
+- worktree 多根 `rootId`、其他 harness 首轮能力、MCP 卡片同回合续行、备份是否携带 context 均留待后续单独评估，不在本计划首版承诺。
