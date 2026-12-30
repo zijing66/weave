@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -41,6 +41,8 @@ const COALESCE_MAX_MS = 250;
 const KEY_BTN_SIZE = 28;
 const KEY_BTN_MARGIN = 4;
 const KEY_BTN_DEFAULT = { left: 12, bottom: 12 };
+const KEY_PAD_GAP = 8;
+const KEY_PAD_MAX_WIDTH = 320;
 
 function clampKeyPos(pos: { left: number; bottom: number }, container: HTMLElement | null) {
   if (!container) return pos;
@@ -51,6 +53,29 @@ function clampKeyPos(pos: { left: number; bottom: number }, container: HTMLEleme
     left: Math.min(Math.max(KEY_BTN_MARGIN, pos.left), maxLeft),
     bottom: Math.min(Math.max(KEY_BTN_MARGIN, pos.bottom), maxBottom),
   };
+}
+
+/** 快捷键面板跟着按钮走：优先摆在按钮上方，顶部放不下翻到下方，左右/上下
+ *  均夹在当前终端视口内；几何值全在 CSS 域（与 keyPos 同一套量纲）。 */
+function keyPadPosition(
+  keyPos: { left: number; bottom: number },
+  viewport: { w: number; h: number },
+  pad: { w: number; h: number },
+): { left: number; top: number } {
+  const maxLeft = Math.max(KEY_BTN_MARGIN, viewport.w - pad.w - KEY_BTN_MARGIN);
+  const left = Math.min(
+    Math.max(KEY_BTN_MARGIN, keyPos.left + KEY_BTN_SIZE / 2 - pad.w / 2),
+    maxLeft,
+  );
+  const btnTop = viewport.h - keyPos.bottom - KEY_BTN_SIZE;
+  const aboveTop = btnTop - KEY_PAD_GAP - pad.h;
+  const belowTop = btnTop + KEY_BTN_SIZE + KEY_PAD_GAP;
+  let top: number;
+  if (aboveTop >= KEY_BTN_MARGIN) top = aboveTop;
+  else if (belowTop + pad.h <= viewport.h - KEY_BTN_MARGIN) top = belowTop;
+  else top = aboveTop;
+  const maxTop = Math.max(KEY_BTN_MARGIN, viewport.h - pad.h - KEY_BTN_MARGIN);
+  return { left, top: Math.min(Math.max(KEY_BTN_MARGIN, top), maxTop) };
 }
 
 /** 移动端快捷键面板（软键盘出不了的键）：字节序列 = 物理键盘经 xterm 按同一键会发出的那一份。 */
@@ -122,6 +147,15 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
   const sendKey = (data: string): void => clientRef.current?.stdin(data);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [keyPos, setKeyPos] = useState({ ...KEY_BTN_DEFAULT });
+  const [viewportSize, setViewportSize] = useState({ w: 0, h: 0 });
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const [padHeight, setPadHeight] = useState(0);
+  const padWidth =
+    viewportSize.w > 0 ? Math.max(0, Math.min(KEY_PAD_MAX_WIDTH, viewportSize.w - 2 * KEY_BTN_MARGIN)) : KEY_PAD_MAX_WIDTH;
+  const padPos =
+    showKeys && viewportSize.w > 0 && padHeight > 0
+      ? keyPadPosition(keyPos, viewportSize, { w: padWidth, h: padHeight })
+      : null;
   const keyDragRef = useRef<{
     startX: number;
     startY: number;
@@ -136,11 +170,16 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
     const el = viewportRef.current;
     if (!el) return;
     const clamp = (): void => {
+      const rect = el.getBoundingClientRect();
+      const w = cssPx(rect.width);
+      const h = cssPx(rect.height);
+      setViewportSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       setKeyPos((p) => {
         const next = clampKeyPos(p, el);
         return next.left === p.left && next.bottom === p.bottom ? p : next;
       });
     };
+    clamp();
     const ro = new ResizeObserver(clamp);
     ro.observe(el);
     window.addEventListener('resize', clamp);
@@ -149,6 +188,23 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
       window.removeEventListener('resize', clamp);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!showKeys) {
+      setPadHeight(0);
+      return;
+    }
+    const el = padRef.current;
+    if (!el) return;
+    const measure = (): void => {
+      const h = cssPx(el.getBoundingClientRect().height);
+      setPadHeight((prev) => (prev === h ? prev : h));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showKeys, padWidth, fontScale]);
 
   // 界面缩放变化：字号跟 dashboard 同步重设，PTY 几何跟着重 fit（列行数随
   // 字号重算——缩放不是纯视觉放大，宿主拿到的 cols/rows 与屏上所见一致）。
@@ -490,7 +546,16 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
         {coarse && interactive && status === 'live' && lease === 'granted' && (
           <>
             {showKeys && (
-              <div className="absolute inset-x-2 bottom-12 z-10 flex flex-wrap gap-1 rounded-lg border border-edge/[0.16] bg-neutral-900/95 p-1.5 shadow-mac">
+              <div
+                ref={padRef}
+                style={{
+                  width: padWidth || undefined,
+                  left: padPos?.left ?? 0,
+                  top: padPos?.top ?? 0,
+                  visibility: padPos ? 'visible' : 'hidden',
+                }}
+                className="absolute z-10 flex flex-wrap gap-1 rounded-lg border border-edge/[0.16] bg-neutral-900/95 p-1.5 shadow-mac"
+              >
                 {KEY_PAD.map((k) => (
                   <button
                     key={k.label}
@@ -552,7 +617,6 @@ export function TerminalView({ instanceId, interactive = true, initialCommand, o
                 }
                 if (d.moved) {
                   keyMovedClickRef.current = true;
-                  setShowKeys(false);
                   e.preventDefault();
                 }
               }}
