@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  architectureNeedsSchemaMigration,
   openArchitectureDatabase,
   trimArchitectureWal,
 } from '../architecture/persistence/database.js';
+import { ARCHITECTURE_SCHEMA_VERSION } from '../architecture/persistence/schema.js';
 import { ArchitectureQueryPool } from '../architecture/queries/query-worker.js';
 
 const dirs: string[] = [];
@@ -63,6 +65,46 @@ describe('architecture WAL trim', () => {
     } finally {
       pool.close();
       close();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  });
+
+  it('查询 worker 执行 schema-migrate 升级旧版本库', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'wai-schema-migrate-'));
+    dirs.push(dir);
+    const dbPath = path.join(dir, 'architecture.sqlite');
+    const opened = openArchitectureDatabase(dbPath);
+    opened.db.exec('CREATE TABLE edge_evidence (edge_id TEXT)');
+    opened.db.exec('CREATE TABLE analysis_cache (cache_key TEXT)');
+    opened.db.exec('PRAGMA user_version = 12');
+    opened.close();
+    expect(architectureNeedsSchemaMigration(dbPath)).toBe(true);
+    const pool = new ArchitectureQueryPool();
+    try {
+      const result = await pool.run<{ migrated: boolean }>({
+        kind: 'schema-migrate',
+        dbPath,
+        projectId: 0,
+        projectRoot: '',
+      });
+      expect(result).toEqual({ migrated: true });
+      expect(architectureNeedsSchemaMigration(dbPath)).toBe(false);
+      const verify = openArchitectureDatabase(dbPath);
+      try {
+        expect((verify.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
+          ARCHITECTURE_SCHEMA_VERSION,
+        );
+        expect(
+          verify.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'edge_evidence'").get(),
+        ).toBeUndefined();
+        expect(
+          verify.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'analysis_cache'").get(),
+        ).toBeUndefined();
+      } finally {
+        verify.close();
+      }
+    } finally {
+      pool.close();
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   });

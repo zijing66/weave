@@ -17,6 +17,7 @@ import {
 import {
   ARCHITECTURE_WAL_TRIM_BYTES,
   architectureNeedsReclaim,
+  architectureNeedsSchemaMigration,
   architectureNeedsVacuumMode,
   architectureWalBytes,
   needsArchitectureVacuumMigration,
@@ -146,6 +147,8 @@ export class ArchitectureService {
   private readonly maintenanceAttemptAt = new Map<number, number>();
   private readonly maintenanceFailures = new Map<number, number>();
   private readonly staleInflight = new Map<string, Promise<boolean>>();
+  private readonly dbPrepares = new Map<string, Promise<void>>();
+  private readonly walTrims = new Map<string, Promise<void>>();
   private readonly dirtyPending = new Set<number>();
   private readonly buildPool = new ArchitectureBuildPool();
   private readonly queryPool = new ArchitectureQueryPool();
@@ -231,18 +234,51 @@ export class ArchitectureService {
     }
   }
 
-  private async trimWalIfNeeded(dbPath: string): Promise<void> {
-    if (architectureWalBytes(dbPath) < ARCHITECTURE_WAL_TRIM_BYTES) return;
-    try {
-      const remote = await this.runQueryJob<{ trimmed: boolean }>({
-        kind: 'wal-trim',
-        dbPath,
-        projectId: 0,
-        projectRoot: '',
-      });
-      if (remote === null) trimArchitectureWal(dbPath);
-    } catch {
-      /* best-effort: opening path owns corruption recovery */
+  private trimWalIfNeeded(dbPath: string): Promise<void> {
+    if (architectureWalBytes(dbPath) < ARCHITECTURE_WAL_TRIM_BYTES) return Promise.resolve();
+    const existing = this.walTrims.get(dbPath);
+    if (existing) return existing;
+    const task = (async () => {
+      try {
+        const remote = await this.runQueryJob<{ trimmed: boolean }>({
+          kind: 'wal-trim',
+          dbPath,
+          projectId: 0,
+          projectRoot: '',
+        });
+        if (remote === null) trimArchitectureWal(dbPath);
+      } catch {
+        /* best-effort: opening path owns corruption recovery */
+      }
+    })().finally(() => {
+      if (this.walTrims.get(dbPath) === task) this.walTrims.delete(dbPath);
+    });
+    this.walTrims.set(dbPath, task);
+    return task;
+  }
+
+  private prepareDatabase(dbPath: string): Promise<void> {
+    const existing = this.dbPrepares.get(dbPath);
+    if (existing) return existing;
+    const task = this.prepareDatabaseImpl(dbPath).finally(() => {
+      if (this.dbPrepares.get(dbPath) === task) this.dbPrepares.delete(dbPath);
+    });
+    this.dbPrepares.set(dbPath, task);
+    return task;
+  }
+
+  private async prepareDatabaseImpl(dbPath: string): Promise<void> {
+    await this.trimWalIfNeeded(dbPath);
+    if (!architectureNeedsSchemaMigration(dbPath)) return;
+    const remote = await this.runQueryJob<{ migrated: boolean }>({
+      kind: 'schema-migrate',
+      dbPath,
+      projectId: 0,
+      projectRoot: '',
+    });
+    if (remote === null) {
+      const opened = openArchitectureDatabase(dbPath);
+      opened.close();
     }
   }
 
@@ -278,7 +314,7 @@ export class ArchitectureService {
     } catch {
       throw new ArchitectureError('cache-unwritable', 503, 'Architecture cache directory is not writable');
     }
-    await this.trimWalIfNeeded(paths.dbPath);
+    await this.prepareDatabase(paths.dbPath);
     let opened = openArchitectureDatabase(paths.dbPath);
     let store = new ArchitectureSnapshotStore(opened.db);
     const baseline = store.getWorkspace('baseline');
@@ -298,6 +334,7 @@ export class ArchitectureService {
     store.ensureBaselineWorkspace(projectId, path.resolve(project.path).split(path.sep).join('/'));
     reconcileProjectWorkspaces(opened.db, projectId, project.path, this.deps.hooksDir);
     const knowledge = new KnowledgeService(project.path, projectId);
+    await this.trimWalIfNeeded(paths.cachePath);
     const cacheOpened = openArchitectureCacheDatabase(paths.cachePath);
     const cache = new ArchitectureAnalysisCache(cacheOpened.db);
     const entry: ProjectEntry = {

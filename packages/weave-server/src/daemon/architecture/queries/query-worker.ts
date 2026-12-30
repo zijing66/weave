@@ -1,7 +1,12 @@
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import type { ArchitectureContract, ArchitectureModule, ArchitectureRule } from '@weavecode/core';
 import path from 'node:path';
-import { maintainArchitectureStorage, openArchitectureReadDatabase, trimArchitectureWal } from '../persistence/database.js';
+import {
+  maintainArchitectureStorage,
+  openArchitectureDatabase,
+  openArchitectureReadDatabase,
+  trimArchitectureWal,
+} from '../persistence/database.js';
 import { ARCHITECTURE_CACHE_DB_FILENAME } from '../paths.js';
 import type { SnapshotRow } from '../persistence/snapshot-store.js';
 import {
@@ -173,6 +178,9 @@ export type ArchitectureQueryJob =
     })
   | (QueryJobBase & {
       kind: 'storage-maintenance';
+    })
+  | (QueryJobBase & {
+      kind: 'schema-migrate';
     });
 
 interface QueryWorkerRequest {
@@ -216,6 +224,7 @@ function queryPriorityOf(kind: ArchitectureQueryJob['kind']): QueryPriority {
     case 'graph-patch':
     case 'wal-trim':
     case 'storage-maintenance':
+    case 'schema-migrate':
       return 'heavy';
     default:
       return 'fast';
@@ -406,6 +415,11 @@ if (!isMainThread && (workerData as { architectureQueryWorker?: boolean } | unde
     }
     if (job.kind === 'storage-maintenance') {
       return maintainArchitectureStorage(job.dbPath);
+    }
+    if (job.kind === 'schema-migrate') {
+      const opened = openArchitectureDatabase(job.dbPath);
+      opened.close();
+      return { migrated: true };
     }
     const database = openArchitectureReadDatabase(job.dbPath);
     try {

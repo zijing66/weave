@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } 
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isCorruptionError } from '../../../db/recovery.js';
-import { applyArchitectureSchema } from './schema.js';
+import { ARCHITECTURE_SCHEMA_VERSION, applyArchitectureSchema } from './schema.js';
 import { ARCHITECTURE_CACHE_DB_FILENAME } from '../paths.js';
 
 export interface ArchitectureDatabase {
@@ -280,6 +280,26 @@ export function architectureWalBytes(dbPath: string): number {
     return statSync(`${dbPath}-wal`).size;
   } catch {
     return 0;
+  }
+}
+
+export function architectureNeedsSchemaMigration(dbPath: string): boolean {
+  if (!existsSync(dbPath)) return false;
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 5000');
+    const row = db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined;
+    const version = Number(row?.user_version ?? 0);
+    return version < ARCHITECTURE_SCHEMA_VERSION;
+  } catch {
+    return false;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* already closed */
+    }
   }
 }
 
