@@ -15,12 +15,13 @@ export type CaptureStatus = 'starting' | 'streaming' | 'stalled' | 'failed' | 'c
 export type ScreenSource = 'browser' | 'cdp' | 'desktop';
 
 /** 预览目标：launch 实例，或按进程发现的 pid / CDP 口 / URL / 整个桌面。 */
-export type ScreenTargetSpec =
+export type ScreenTargetSpec = (
   | { kind: 'instance'; instanceId: string }
   | { kind: 'pid'; pid: number; windowId?: number }
   | { kind: 'cdp'; port: number }
   | { kind: 'url'; url: string }
-  | { kind: 'desktop'; displayId?: number };
+  | { kind: 'desktop'; displayId?: number }
+) & { scope?: string };
 
 /** 目标的稳定键（registry 的账键 = projectId + 它）。 */
 export function targetKeyOf(spec: ScreenTargetSpec): string {
@@ -36,6 +37,11 @@ export function targetKeyOf(spec: ScreenTargetSpec): string {
     case 'desktop':
       return spec.displayId !== undefined ? `desktop:${spec.displayId}` : 'desktop';
   }
+}
+
+/** 采集账键：同一目标在会话预览/全局画面墙各持独立采集实例（scope 隔离）。 */
+export function scopedTargetKeyOf(spec: ScreenTargetSpec): string {
+  return spec.scope ? `${targetKeyOf(spec)}@${spec.scope}` : targetKeyOf(spec);
 }
 
 export interface ScreenCapture {

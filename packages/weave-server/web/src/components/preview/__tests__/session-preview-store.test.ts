@@ -33,6 +33,16 @@ describe('pickSessionPreviewCandidate', () => {
     expect(pickSessionPreviewCandidate([candidate({ key: 'desktop:1', kind: 'desktop' })])?.key).toBe('desktop:1');
   });
 
+  it('多个可用 CDP 浏览器取最新启动的，旧画面不顶掉新画面', () => {
+    expect(
+      pickSessionPreviewCandidate([
+        candidate({ key: 'cdp:1111', kind: 'cdp', startedAt: 1000 }),
+        candidate({ key: 'cdp:2222', kind: 'cdp', startedAt: 3000 }),
+        candidate({ key: 'cdp:3333', kind: 'cdp', startedAt: 2000 }),
+      ])?.key,
+    ).toBe('cdp:2222');
+  });
+
   it('全部不可用时不选，避免自动挂上连不上的窗口', () => {
     expect(
       pickSessionPreviewCandidate([

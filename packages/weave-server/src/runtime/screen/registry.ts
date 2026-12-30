@@ -7,7 +7,7 @@ import { DesktopCapture, type WindowInfo } from './desktop-capture.js';
 import { sidecarBinaryPath } from './binary.js';
 import { previewSettingsFor } from './settings.js';
 import { setScreenTargetHealth } from './lifecycle.js';
-import type { CaptureStatus, ScreenCapture, ScreenSource, ScreenTargetSpec } from './types.js';
+import { targetKeyOf, type CaptureStatus, type ScreenCapture, type ScreenSource, type ScreenTargetSpec } from './types.js';
 
 /**
  * 采集进程的账：一实例一个 capture，观察端按连接计。无观察者 5s 后停流、60s
@@ -36,6 +36,7 @@ interface CaptureEntry {
   key: string;
   projectId: number;
   instanceId: string;
+  healthKey: string;
   source: ScreenSource;
   capture: ScreenCapture;
   settings: { maxWidth: number; quality: number; fps: number };
@@ -346,6 +347,7 @@ async function ensureEntry(
     key,
     projectId,
     instanceId: targetKey,
+    healthKey: targetKeyOf(spec),
     source,
     capture: null as unknown as ScreenCapture,
     settings: { maxWidth: sourceSettings.maxWidth, quality: sourceSettings.quality, fps: sourceSettings.fps },
@@ -365,10 +367,12 @@ async function ensureEntry(
     entry.status = status;
     if (status === 'failed' || status === 'closed') entry.failureDetail = detail ?? status;
     else if (status === 'starting' || status === 'streaming') entry.failureDetail = null;
-    if (status === 'failed' || status === 'closed' || status === 'stalled') {
-      setScreenTargetHealth(entry.instanceId, 'unavailable', detail ?? status);
-    } else {
-      setScreenTargetHealth(entry.instanceId, 'ok');
+    if (entry.instanceId === entry.healthKey) {
+      if (status === 'failed' || status === 'closed' || status === 'stalled') {
+        setScreenTargetHealth(entry.healthKey, 'unavailable', detail ?? status);
+      } else {
+        setScreenTargetHealth(entry.healthKey, 'ok');
+      }
     }
     for (const state of entry.viewers.values()) state.viewer.sendStatus(status, detail);
     if (status === 'closed' || status === 'failed') {

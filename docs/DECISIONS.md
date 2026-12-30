@@ -4,6 +4,7 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2026-12-31
 
+- **会话实时画面目标纠偏与采集实例隔离（2026-12-31，用户「启动的画面似乎对不上，旧画面需要清理，会话中的实时画面应当与全局的独立组件实例，不要受影响」）**：根因三处——① 页面刷新后前端内存 `previewSince` 丢失，会话目标发现只剩进程树 → 漏掉 playwright-cli 脱离进程树的 CDP 浏览器，只能落到桌面显示器；② 多个历史 CDP 浏览器同在 `since` 窗口内时按进程表顺序选首个，旧浏览器顶掉新浏览器，且 PostToolUse 只补空目标不替换旧目标；③ 会话预览与全局画面墙共用 `(projectId,target)` 采集账，改档/选窗/暂停互相影响。修复：服务端 `/preview-targets?sessionId=` 从最近 PreToolUse 预览类事件（同段 10 分钟窗口）推导 `since`（优先于前端参数，刷新后仍能认领）；候选选择优先最新启动的 CDP，PostToolUse 自动刷新非手动目标并替换旧目标（手动选目标保持）；`ScreenPane` 按 `targetKeyOf` 重挂清掉旧帧；采集键加 `scope`，会话预览目标带 `session:<sessionId>`，WS/联邦传 `scope` 并由 `scopedTargetKeyOf` 生成独立采集账（独立 sidecar/采集器），会话侧状态不写全局目标健康。验证：tsc、preview 单测通过；活体 `GET /preview-targets?sessionId=` 刷新后返回 3 个 CDP 候选，会话预览选中最新 `cdp:2566`（旧实现落到 `\.\DISPLAY1` 或旧 `cdp:9333`）。
 - **MCP 手动添加支持原始 JSON、复制已有配置与连接测试（2026-12-31，用户裁决）**：资源管理 → MCP 配置手动添加新增原始 JSON 模式（单条配置对象或 `mcpServers` 批量信封，未知键保留；校验唯一实现 = `weave-harness/src/shared/mcp-config.ts`，服务端 `/projects/:id/install` category=mcp 单条/批量同路校验，批量先全量校验与冲突预检、同名不静默覆盖）；支持从已有配置下拉预填、已有行「复制 JSON」/「复制为新配置」（harness 跟来源、目标默认全局）；手动添加与已有行新增「测试连接」，新增 `POST /mcp-test` 复用 `daemon/mcp/client.ts` 的 `listMcpTools` 短连接拉工具数/工具名/耗时（不写盘），只显数量、工具名可展开。验证：harness/server/web tsc、`mcp-config.test.ts`、`mcp-json.test.ts`、`mcp-surface.test.ts`、dict 通过。
 
 ## 2026-12-30

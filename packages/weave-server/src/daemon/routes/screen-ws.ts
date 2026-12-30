@@ -15,7 +15,7 @@ import {
 } from '../../runtime/screen/registry.js';
 import { WebRtcSession } from '../../runtime/screen/webrtc.js';
 import type { BrowserCapture } from '../../runtime/screen/browser-capture.js';
-import { targetKeyOf, type ScreenTargetSpec } from '../../runtime/screen/types.js';
+import { scopedTargetKeyOf, type ScreenTargetSpec } from '../../runtime/screen/types.js';
 
 /**
  * `/screen/ws?instanceId=…` JPEG 画面通道（只读）：下行二进制帧 + 文本状态，
@@ -67,6 +67,8 @@ export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessa
     })();
     const instanceId = url?.searchParams.get('instanceId') ?? '';
     const spec = url ? parseScreenTarget(url.searchParams.get('target') ?? '', instanceId) : null;
+    const scopeRaw = url?.searchParams.get('scope') ?? '';
+    if (spec && /^[A-Za-z0-9:_-]{1,120}$/.test(scopeRaw)) spec.scope = scopeRaw;
     if (!url || !spec) {
       reject(socket, 400);
       return;
@@ -96,7 +98,7 @@ export function screenUpgradeHandler(deps: WeaveServerDeps): (req: IncomingMessa
       return;
     }
     if (head.length > 0) socket.write(head);
-    serveScreen(deps, projectId, targetKeyOf(spec), spec, url.pathname, socket);
+    serveScreen(deps, projectId, scopedTargetKeyOf(spec), spec, url.pathname, socket);
   };
 }
 

@@ -20,6 +20,7 @@ describe('预览目标构造', () => {
       transport: 'jpeg',
     });
     expect(targetKeyOf(cdp)).toBe('|0|cdp:1');
+    expect(targetKeyOf({ ...cdp, scope: 'session:s1' })).toBe('|0|cdp:1|session:s1');
 
     const url = screenTargetOfCandidate({ key: 'http://localhost:3000', label: 'Web', kind: 'url' });
     expect(url.source).toBe('browser');

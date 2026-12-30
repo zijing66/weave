@@ -6,8 +6,10 @@ export interface ScreenTarget {
   peerId?: string;
   target?: string;
   projectId?: number;
+  scope?: string;
 }
 
 export function targetKeyOf(target: ScreenTarget): string {
-  return `${target.peerId ?? ''}|${target.projectId ?? 0}|${target.target ?? target.instanceId}`;
+  const base = `${target.peerId ?? ''}|${target.projectId ?? 0}|${target.target ?? target.instanceId}`;
+  return target.scope ? `${base}|${target.scope}` : base;
 }

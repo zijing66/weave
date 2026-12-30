@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream';
 import type { WeaveServerDeps } from '../server.js';
 import { acceptWebSocket, startReading, writeBinary, writeClose, writeText } from '../../runtime/terminal/ws-frame.js';
 import { parseScreenTarget, serveScreen } from './screen-ws.js';
-import { targetKeyOf } from '../../runtime/screen/types.js';
+import { scopedTargetKeyOf } from '../../runtime/screen/types.js';
 import { peerByToken } from '../federation-routes.js';
 import { readPeerToken } from '../peer-tokens.js';
 import { tokenFileOf } from '../../repositories/peers.js';
@@ -36,6 +36,8 @@ export function federationScreenUpgradeHandler(
     const peerId = url?.searchParams.get('peerId') ?? '';
     const target = url?.searchParams.get('target') ?? '';
     const spec = url ? parseScreenTarget(target, instanceId) : null;
+    const scopeRaw = url?.searchParams.get('scope') ?? '';
+    if (spec && /^[A-Za-z0-9:_-]{1,120}$/.test(scopeRaw)) spec.scope = scopeRaw;
     if (!url || !spec) {
       reject(socket, 400);
       return;
@@ -65,7 +67,7 @@ export function federationScreenUpgradeHandler(
         return;
       }
       if (head.length > 0) socket.write(head);
-      serveScreen(deps, projectId, targetKeyOf(spec), spec, url.pathname, socket);
+      serveScreen(deps, projectId, scopedTargetKeyOf(spec), spec, url.pathname, socket);
       return;
     }
 
@@ -95,6 +97,7 @@ export function federationScreenUpgradeHandler(
       query.set('target', target);
       query.set('projectId', url.searchParams.get('projectId') ?? '');
     }
+    if (spec.scope) query.set('scope', spec.scope);
     void relay(endpoint, peerToken, query.toString(), url.pathname, socket);
   };
 }

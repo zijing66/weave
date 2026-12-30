@@ -4,7 +4,7 @@ import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
 import { Combobox } from '@/components/ui/combobox';
 import { cn } from '@/lib/utils';
-import type { ScreenTarget } from '@/components/popup/core/screen-target';
+import { targetKeyOf, type ScreenTarget } from '@/components/popup/core/screen-target';
 
 /**
  * 实时画面 pane（只读）：优先视频轨，起不来自动切二进制帧通道（ack 背压）。
@@ -67,7 +67,7 @@ function initialTransport(target: ScreenTarget): 'webrtc' | 'jpeg' {
   return target.transport ?? (target.source === 'browser' || !target.source ? 'webrtc' : 'jpeg');
 }
 
-export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose: () => void }) {
+function ScreenPaneInner({ target, onClose }: { target: ScreenTarget; onClose: () => void }) {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -129,9 +129,10 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       timers.push(setTimeout(fn, ms));
     };
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const scopeQuery = target.scope ? `&scope=${encodeURIComponent(target.scope)}` : '';
     const query = target.target
-      ? `target=${encodeURIComponent(target.target)}&projectId=${target.projectId ?? 0}`
-      : `instanceId=${encodeURIComponent(target.instanceId)}`;
+      ? `target=${encodeURIComponent(target.target)}&projectId=${target.projectId ?? 0}${scopeQuery}`
+      : `instanceId=${encodeURIComponent(target.instanceId)}${scopeQuery}`;
 
     const markProbing = (id: ConnectionPathId): void => {
       setPaths((prev) => {
@@ -758,4 +759,8 @@ export function ScreenPane({ target, onClose }: { target: ScreenTarget; onClose:
       </div>
     </div>
   );
+}
+
+export function ScreenPane(props: { target: ScreenTarget; onClose: () => void }) {
+  return <ScreenPaneInner key={targetKeyOf(props.target)} {...props} />;
 }

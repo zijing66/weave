@@ -9,6 +9,7 @@ const PREVIEW_ACTIVE_MS = 120_000;
 
 let active: Record<string, true> = {};
 let targets: Record<string, ScreenTarget> = {};
+let manual: Record<string, true> = {};
 let previewSince: Record<string, number> = {};
 let pendingTabs: Record<string, true> = {};
 const listeners = new Set<() => void>();
@@ -39,24 +40,32 @@ function markActive(sessionId: string): void {
   emit();
 }
 
-/** 会话目标 → 优先可用 CDP，其次会话窗口/web 服务，最后桌面显示器兜底。 */
+/** 会话目标 → 优先可用 CDP（多个取最新启动的），其次会话窗口/web 服务，最后桌面显示器兜底。 */
 export function pickSessionPreviewCandidate(
   candidates: readonly PreviewCandidate[],
 ): PreviewCandidate | null {
   const usable = candidates.filter((candidate) => candidate.status !== 'unavailable');
+  const cdp = usable
+    .filter((candidate) => candidate.kind === 'cdp')
+    .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0];
   return (
-    usable.find((candidate) => candidate.kind === 'cdp') ??
+    cdp ??
     usable.find((candidate) => candidate.kind === 'pid' || candidate.kind === 'url') ??
     usable.find((candidate) => candidate.kind === 'desktop') ??
     null
   );
 }
 
+function scopedTarget(sessionId: string, target: ScreenTarget): ScreenTarget {
+  const scope = `session:${sessionId}`;
+  return target.scope === scope ? target : { ...target, scope };
+}
+
 export async function loadSessionPreviewTarget(
   sessionId: string,
-  opts?: { onlyIfEmpty?: boolean },
+  opts?: { auto?: boolean },
 ): Promise<ScreenTarget | null> {
-  if (opts?.onlyIfEmpty && targets[sessionId]) return targets[sessionId]!;
+  if (opts?.auto && manual[sessionId]) return targets[sessionId] ?? null;
   const existing = inflight.get(sessionId);
   if (existing) return existing;
   const run = (async () => {
@@ -65,8 +74,7 @@ export async function loadSessionPreviewTarget(
       const candidate = pickSessionPreviewCandidate(result.targets);
       const current = targets[sessionId] ?? null;
       if (!candidate) return current;
-      if (opts?.onlyIfEmpty && current) return current;
-      const next = screenTargetOfCandidate(candidate);
+      const next = scopedTarget(sessionId, screenTargetOfCandidate(candidate));
       if (!current || targetKeyOf(current) !== targetKeyOf(next)) {
         targets = { ...targets, [sessionId]: next };
         emit();
@@ -103,7 +111,7 @@ function ensureStarted(): void {
         }
       }
       if (frame.eventType === 'PostToolUse') {
-        void loadSessionPreviewTarget(frame.sessionId, { onlyIfEmpty: true });
+        void loadSessionPreviewTarget(frame.sessionId, { auto: true });
       }
     },
     ['event.ingested'],
@@ -148,16 +156,21 @@ export function getSessionPreviewSince(sessionId: string): number | undefined {
 
 export function setSessionPreviewTarget(sessionId: string, target: ScreenTarget | null): void {
   if (target === null) {
-    if (!targets[sessionId]) return;
+    if (!targets[sessionId] && !manual[sessionId]) return;
     const next = { ...targets };
     delete next[sessionId];
     targets = next;
+    const nextManual = { ...manual };
+    delete nextManual[sessionId];
+    manual = nextManual;
     emit();
     return;
   }
+  manual = { ...manual, [sessionId]: true };
+  const next = scopedTarget(sessionId, target);
   const current = targets[sessionId];
-  if (current && targetKeyOf(current) === targetKeyOf(target)) return;
-  targets = { ...targets, [sessionId]: target };
+  if (current && targetKeyOf(current) === targetKeyOf(next)) return;
+  targets = { ...targets, [sessionId]: next };
   emit();
 }
 
