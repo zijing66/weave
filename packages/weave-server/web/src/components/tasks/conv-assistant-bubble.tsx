@@ -18,23 +18,28 @@ import { ConvToolPreview } from './conv-tool-preview';
 const fmtTokens = (n: number): string =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}m` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n);
 
+const EMPTY_PICKED: ReadonlySet<string> = new Set();
+const EMPTY_ROW_PROPS: React.HTMLAttributes<HTMLDivElement> = {};
+const noRowProps = (): React.HTMLAttributes<HTMLDivElement> => EMPTY_ROW_PROPS;
+
 /** 回复气泡（assistant）：markdown / 原样 / 富路径三态、渲染块分段、mermaid 与
- *  MCP widget 附着、失败收尾红字、回退虚线框。 */
+ *  MCP widget 附着、失败收尾红字、回退虚线框。只读分享页复用同一实现。 */
 function ConvAssistantBubbleInner({
   entry: m,
   sessionId,
   eager,
   rootRef,
-  selecting,
-  picked,
+  selecting = false,
+  picked = EMPTY_PICKED,
   isOpen,
   toggleOpen,
-  rowProps,
+  rowProps = noRowProps,
   agentName,
   agentModel,
   harness,
   projectId,
   onOpenWidget,
+  pathSessionId = sessionId,
 }: {
   entry: ConvEntry;
   /** 子 agent 名称（会话活动里的 description）。 */
@@ -46,12 +51,13 @@ function ConvAssistantBubbleInner({
   sessionId: string;
   eager: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
-  selecting: boolean;
-  picked: ReadonlySet<string>;
+  selecting?: boolean;
+  picked?: ReadonlySet<string>;
   isOpen: (key: string) => boolean;
   toggleOpen: (key: string) => void;
-  rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
+  rowProps?: (key: string) => React.HTMLAttributes<HTMLDivElement>;
   onOpenWidget?: (key: string) => void;
+  pathSessionId?: string | null;
 }) {
   const t = useT();
   const agentTone = m.agentId ? agentToneOf(m.agentId) : null;
@@ -178,7 +184,7 @@ function ConvAssistantBubbleInner({
                     mlAuto={!(m.tokens && (m.tokens.in > 0 || m.tokens.out > 0))}
                   />
                 )}
-                {richable && !m.tool && (
+                {richable && !m.tool && pathSessionId !== null && (
                   <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
                     <button
                       type="button"
@@ -225,12 +231,12 @@ function ConvAssistantBubbleInner({
                     <VizSegments
                       segments={vizSegs}
                       markdown={(text) => (
-                        <AssistantMarkdown text={text} pathSessionId={sessionId} richPaths={mode === 'rich'} compact={m.toolCall === true} />
+                        <AssistantMarkdown text={text} pathSessionId={pathSessionId ?? undefined} richPaths={mode === 'rich'} compact={m.toolCall === true} />
                       )}
                     />
                   ) : (
                     <div className="[&_p]:whitespace-pre-wrap">
-                      <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={mode === 'rich'} compact={m.toolCall === true} />
+                      <AssistantMarkdown text={m.text} pathSessionId={pathSessionId ?? undefined} richPaths={mode === 'rich'} compact={m.toolCall === true} />
                     </div>
                   )}
                   {m.diff && <ConvDiff diff={m.diff} />}
@@ -284,7 +290,7 @@ export const ConvAssistantBubble = memo(
     a.eager === b.eager &&
     a.rootRef === b.rootRef &&
     a.selecting === b.selecting &&
-    (!a.selecting || a.picked.has(a.entry.key) === b.picked.has(b.entry.key)) &&
+    (!a.selecting || (a.picked?.has(a.entry.key) ?? false) === (b.picked?.has(b.entry.key) ?? false)) &&
     a.toggleOpen === b.toggleOpen &&
     a.rowProps === b.rowProps &&
     a.agentName === b.agentName &&
@@ -292,5 +298,6 @@ export const ConvAssistantBubble = memo(
     a.harness === b.harness &&
     a.projectId === b.projectId &&
     a.onOpenWidget === b.onOpenWidget &&
+    a.pathSessionId === b.pathSessionId &&
     a.isOpen(a.entry.key) === b.isOpen(b.entry.key),
 );

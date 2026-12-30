@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, useEffect, useCallback } from 'react
 import type React from 'react';
 import { Bot, Check, ChevronDown, MessageSquareText, RotateCcw, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { useBackPop } from '@/lib/back-pop';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -19,6 +20,20 @@ export function ConvDiff({ diff }: { diff: { before: string; after: string } }) 
   return (
     <div className="mt-1 overflow-hidden rounded border border-edge/[0.08] font-mono text-10">
       <DiffRows rows={collapseDiff(diffLines(diff.before, diff.after), 2)} />
+    </div>
+  );
+}
+
+/** 上下文压缩分隔行：标出历史在这里断过一次（主对话与分享页共用）。 */
+export function ConvCompactionRow({ at }: { at: string }) {
+  const t = useT();
+  return (
+    <div className="weave-conv-row flex items-center gap-2 py-1 text-10 text-neutral-600">
+      <span className="h-px flex-1 bg-edge/[0.08]" />
+      <span className="shrink-0">
+        {t('hooks.mindmap.compactTag')} · {formatStamp(at)}
+      </span>
+      <span className="h-px flex-1 bg-edge/[0.08]" />
     </div>
   );
 }

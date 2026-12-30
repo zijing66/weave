@@ -4,7 +4,6 @@ import type { Dispatch, MutableRefObject, ReactNode, RefObject, SetStateAction }
 import { ChevronDown, Loader2 } from 'lucide-react';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
 import type { ActionFeedback } from '@/lib/action-feedback';
-import { formatStamp } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { CONV_SCROLLER_ATTR } from '@/lib/visualization';
@@ -19,7 +18,7 @@ import { ConvUserBubble } from './conv-user-bubble';
 import { ConvOutbox, interleaveOutbox } from './conv-outbox';
 import { useConvTimelineWindow } from './conv-thread-scroll';
 import { ConvStatusStrip } from './conv-status-strip';
-import { MarqueeText } from './conv-widgets';
+import { ConvCompactionRow, MarqueeText } from './conv-widgets';
 
 /** 距离顶部多少像素开始预取更早历史（滚动加载，不等贴顶/越界拉）。 */
 const NEAR_TOP_LOAD_PX = 400;
@@ -209,15 +208,7 @@ const ConvUnitRow = memo(
     }
     const m = unit.entry;
     if (m.role === 'compaction') {
-      return (
-        <div className="weave-conv-row flex items-center gap-2 py-1 text-10 text-neutral-600">
-          <span className="h-px flex-1 bg-edge/[0.08]" />
-          <span className="shrink-0">
-            {t('hooks.mindmap.compactTag')} · {formatStamp(m.at)}
-          </span>
-          <span className="h-px flex-1 bg-edge/[0.08]" />
-        </div>
-      );
+      return <ConvCompactionRow at={m.at} />;
     }
     if (m.role === 'assistant') {
       return (

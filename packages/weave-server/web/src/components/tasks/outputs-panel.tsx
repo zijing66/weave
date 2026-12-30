@@ -143,11 +143,7 @@ function ArtifactPreview({ sessionId, artifact }: { sessionId: string; artifact:
     return <iframe key={url} src={url} title={artifact.name} className="min-h-0 flex-1 border-0 bg-white" />;
   }
   if (isOffice) {
-    return (
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <OfficePreviewUrl key={url} name={artifact.name} url={url} />
-      </div>
-    );
+    return <OfficePreviewUrl key={url} name={artifact.name} url={url} />;
   }
   if (isMd) {
     if (textQuery.isPending) return <p className="p-4 text-11 text-neutral-500">{t('tasks.outputsLoading')}</p>;

@@ -29,36 +29,46 @@ import {
 import { ConvRowGate } from './conv-row-gate';
 import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
 
+const EMPTY_PICKED: ReadonlySet<string> = new Set();
+const EMPTY_ROW_PROPS: React.HTMLAttributes<HTMLDivElement> = {};
+const noRowProps = (): React.HTMLAttributes<HTMLDivElement> => EMPTY_ROW_PROPS;
+const noCommandInfo = (_sigil: CmdSigil, _name: string): CmdInfo | undefined => undefined;
+const defaultAssetUrl = (a: UploadFile): string => `${API_BASE}/images/${a.id}`;
+
 /** 发送气泡（user）：附件预览/内联图、命令胶囊与回显、markdown/原样/富路径三态、
- *  投递状态徽标与失败/暂停行的重发/删除。 */
+ *  投递状态徽标与失败/暂停行的重发/删除。只读分享页复用同一实现（省略交互回调）。 */
 function ConvUserBubbleInner({
   entry: m,
   sessionId,
   eager,
   rootRef,
-  selecting,
-  picked,
+  selecting = false,
+  picked = EMPTY_PICKED,
   isOpen,
   toggleOpen,
-  rowProps,
-  commandInfoOf,
+  rowProps = noRowProps,
+  commandInfoOf = noCommandInfo,
   setLightbox,
   fb,
   refreshMessages,
+  assetUrl = defaultAssetUrl,
+  pathSessionId = sessionId,
 }: {
   entry: ConvEntry;
   sessionId: string;
   eager: boolean;
   rootRef: RefObject<HTMLDivElement | null>;
-  selecting: boolean;
-  picked: ReadonlySet<string>;
+  selecting?: boolean;
+  picked?: ReadonlySet<string>;
   isOpen: (key: string) => boolean;
   toggleOpen: (key: string) => void;
-  rowProps: (key: string) => React.HTMLAttributes<HTMLDivElement>;
-  commandInfoOf: (sigil: CmdSigil, name: string) => CmdInfo | undefined;
+  rowProps?: (key: string) => React.HTMLAttributes<HTMLDivElement>;
+  commandInfoOf?: (sigil: CmdSigil, name: string) => CmdInfo | undefined;
   setLightbox: (file: UploadFile | null) => void;
-  fb: ActionFeedback;
-  refreshMessages: () => Promise<void>;
+  fb?: ActionFeedback;
+  refreshMessages?: () => Promise<void>;
+  assetUrl?: (file: UploadFile) => string;
+  pathSessionId?: string | null;
 }) {
   const t = useT();
   const pipe = m.pipe;
@@ -183,7 +193,7 @@ function ConvUserBubbleInner({
               onToggle={() => setUserMode(userMode === 'raw' ? 'md' : 'raw')}
             />
           )}
-          {userRichable && (
+          {userRichable && pathSessionId !== null && (
             <Tooltip label={t('tasks.convPathRich')} className="shrink-0">
               <button
                 type="button"
@@ -219,7 +229,7 @@ function ConvUserBubbleInner({
                 >
                   <img
                     // 走 API_BASE：dev 由 vite 代理剥离 /api，裸 /images 会被 SPA 回退成 index.html
-                    src={`${API_BASE}/images/${a.id}`}
+                    src={assetUrl(a)}
                     alt={a.name}
                     className="h-full w-full object-cover"
                     loading="lazy"
@@ -229,7 +239,7 @@ function ConvUserBubbleInner({
               ) : (
                 <Tooltip key={a.id} label={[a.name, sizeLabel(a.size ?? 0)].filter(Boolean).join(' · ')} side="top" className="max-w-full">
                   <a
-                    href={`${API_BASE}/images/${a.id}`}
+                    href={assetUrl(a)}
                     download={a.name}
                     onClick={(e) => {
                       if (selecting) {
@@ -280,7 +290,7 @@ function ConvUserBubbleInner({
                         className="block h-20 w-20 overflow-hidden rounded border border-edge/[0.12] bg-neutral-950"
                       >
                         <img
-                          src={`${API_BASE}/images/${seg.image.id}`}
+                          src={assetUrl(seg.image)}
                           alt={seg.image.name}
                           className="h-full w-full object-cover"
                           loading="lazy"
@@ -291,7 +301,7 @@ function ConvUserBubbleInner({
                     userMode === 'raw' ? (
                       <p key={i} className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{seg.text}</p>
                     ) : (
-                      <AssistantMarkdown key={i} text={seg.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
+                      <AssistantMarkdown key={i} text={seg.text} pathSessionId={pathSessionId ?? undefined} richPaths={userMode === 'rich'} />
                     )
                   ) : null,
                 )}
@@ -320,7 +330,7 @@ function ConvUserBubbleInner({
               <p className="whitespace-pre-wrap break-words font-mono text-11 leading-4 text-neutral-300">{m.text}</p>
             ) : (
               <div className="[&_p]:whitespace-pre-wrap">
-                <AssistantMarkdown text={m.text} pathSessionId={sessionId} richPaths={userMode === 'rich'} />
+                <AssistantMarkdown text={m.text} pathSessionId={pathSessionId ?? undefined} richPaths={userMode === 'rich'} />
               </div>
             )}
           </Collapsible>
@@ -339,6 +349,7 @@ function ConvUserBubbleInner({
             这条已经落进对话了，按钮只对「还没成真」的状态有意义（已送达的
             行要删去队列尾巴上删，这里的删除会留一条删不掉的气泡） */}
         {!selecting &&
+          fb &&
           pipe &&
           (pipe.status === 'failed' || pipe.status === 'pending' || pipe.stalled === true || pipe.stale === true) && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -351,7 +362,7 @@ function ConvUserBubbleInner({
                     `resend:${pipe.id}`,
                     async () => {
                       await api.resendSessionMessage(sessionId, pipe.id);
-                      await refreshMessages();
+                      if (refreshMessages) await refreshMessages();
                     },
                     { fail: (e) => t('tasks.msgResendFailed', { error: errorText(e) }) },
                   )
@@ -376,7 +387,7 @@ function ConvUserBubbleInner({
                   `dismiss:${pipe.id}`,
                   async () => {
                     await api.dismissSessionMessage(sessionId, pipe.id);
-                    await refreshMessages();
+                    if (refreshMessages) await refreshMessages();
                   },
                   { fail: (e) => t('tasks.msgDismissFailed', { error: errorText(e) }) },
                 )
@@ -408,12 +419,14 @@ export const ConvUserBubble = memo(
     a.eager === b.eager &&
     a.rootRef === b.rootRef &&
     a.selecting === b.selecting &&
-    (!a.selecting || a.picked.has(a.entry.key) === b.picked.has(b.entry.key)) &&
+    (!a.selecting || (a.picked?.has(a.entry.key) ?? false) === (b.picked?.has(b.entry.key) ?? false)) &&
     a.toggleOpen === b.toggleOpen &&
     a.rowProps === b.rowProps &&
     a.commandInfoOf === b.commandInfoOf &&
     a.setLightbox === b.setLightbox &&
     a.fb === b.fb &&
     a.refreshMessages === b.refreshMessages &&
+    a.assetUrl === b.assetUrl &&
+    a.pathSessionId === b.pathSessionId &&
     a.isOpen(a.entry.key) === b.isOpen(b.entry.key),
 );
