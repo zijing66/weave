@@ -227,6 +227,11 @@ export class TerminalGateway {
     return out.length > 0 ? out : null;
   }
 
+  /** 是否有终端客户端正附着（Web 终端打开中）。 */
+  hasClients(instanceId: string): boolean {
+    return (this.instances.get(instanceId)?.clients.size ?? 0) > 0;
+  }
+
   leaseInfo(instanceId: string): { lease: InputLease | null } {
     const s = this.instances.get(instanceId);
     return { lease: s?.lease ?? null };

@@ -549,6 +549,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     transcriptStore,
     agentInstances,
     runtimeSup,
+    terminalGateway,
     terminalRefresher,
     orchestrations,
     orchestrationRuns,

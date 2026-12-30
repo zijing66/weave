@@ -24,6 +24,7 @@ import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
 import { verifySessionTarget } from '../session-target.js';
 import { projectInScope, scopedProjectIds } from '../caller-scope.js';
 import { sessionIdleRetentionMs } from '../../repositories/session-retention.js';
+import { touchSessionActive } from '../../hooks/session-presence.js';
 import type { SessionRow } from '../../repositories/session-rows.js';
 
 const RenameSessionBody = z.object({ title: z.string().min(1).max(200) });
@@ -513,6 +514,7 @@ export async function handleSessionRoutes(
     } catch {
       // 空 body 合法：缺省标到该会话当前最新对话消息
     }
+    touchSessionActive(sessionId);
     const result = deps.hookSessions.markRead(sessionId, eventId);
     if (result.changed) {
       deps.dataBus?.emit({
@@ -521,6 +523,23 @@ export async function handleSessionRoutes(
       });
     }
     sendJson(res, 200, { lastReadEventId: result.lastReadEventId });
+    return true;
+  }
+
+  // ---- 会话页面在场心跳：内存压力回收跳过正在查看的会话 ----
+  const activeMatch = pathname.match(/^\/sessions\/([^/]+)\/active$/);
+  if (activeMatch && req.method === 'POST') {
+    if (!deps.hookSessions) {
+      sendJson(res, 503, { error: 'Hooks subsystem unavailable' });
+      return true;
+    }
+    const sessionId = decodeURIComponent(activeMatch[1]!);
+    if (!deps.hookSessions.getBySessionId(sessionId)) {
+      sendJson(res, 404, { error: 'Session not found' });
+      return true;
+    }
+    touchSessionActive(sessionId);
+    sendJson(res, 200, { ok: true });
     return true;
   }
 

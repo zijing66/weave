@@ -416,6 +416,12 @@ export const sessionApi = {
       `/sessions/${encodeURIComponent(sessionId)}/read`,
       { method: 'POST', body: JSON.stringify(eventId != null ? { eventId } : {}) },
     ),
+  /** 会话页面在场心跳（打开的对话持续上报，内存压力回收跳过）。 */
+  touchSessionActive: (sessionId: string): Promise<{ ok: boolean }> =>
+    apiFetch<{ ok: boolean }>(`/sessions/${encodeURIComponent(sessionId)}/active`, {
+      method: 'POST',
+      body: '{}',
+    }),
   /** dashboard 改名：写 pendingTitle，下次 hook 下发时生效。 */
   renameSession: (sessionId: string, title: string): Promise<SessionRow> =>
     apiFetch<{ session: SessionRow }>(

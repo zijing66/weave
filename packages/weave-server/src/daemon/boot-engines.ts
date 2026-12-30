@@ -58,6 +58,8 @@ import { wireDaemonPeriodics } from './periodics.js';
 import { startSessionSweeper } from '../hooks/session-sweeper.js';
 import { startSessionReviver } from '../hooks/session-reviver.js';
 import { startSessionMemoryPressureEvictor } from '../hooks/session-memory-pressure.js';
+import { isSessionActivelyViewed } from '../hooks/session-presence.js';
+import type { TerminalGateway } from '../runtime/terminal/session-gateway.js';
 import { sessionIdleRetentionMs } from '../repositories/session-retention.js';
 import type { DbReadWorker } from '../db/read-worker.js';
 import { startStatuslineCacheSweeper } from '../statusline/cache-sweeper.js';
@@ -100,6 +102,7 @@ export interface DaemonEnginesDeps {
   transcriptStore?: TranscriptStoreService;
   agentInstances: AgentInstanceRepository;
   runtimeSup: RuntimeSupervisor;
+  terminalGateway?: Pick<TerminalGateway, 'hasClients'>;
   terminalRefresher: TerminalTopologyRefresher;
   orchestrations: OrchestrationRepository;
   orchestrationRuns: OrchestrationRunRepository;
@@ -144,6 +147,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     transcriptStore,
     agentInstances,
     runtimeSup,
+    terminalGateway,
     terminalRefresher,
     orchestrations,
     orchestrationRuns,
@@ -383,6 +387,12 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
             .filter((id): id is string => typeof id === 'string' && id !== ''),
         ),
       cronCountOf: (sessionId) => activityTracker.cronsOf(sessionId).length,
+      hasAttachedTerminal: (sessionId) =>
+        agentInstances
+          .liveBySession(sessionId)
+          .some((inst) => terminalGateway?.hasClients(inst.id) === true),
+      isActivelyViewed: (sessionId) => isSessionActivelyViewed(sessionId),
+      turnOpenOf: (sessionId) => hookSessions.turnOpenOf(sessionId),
       hasScheduledTasks: sessionHasScheduledTasks,
       stopSession: async (sessionId) => {
         const live = agentInstances.liveBySession(sessionId);

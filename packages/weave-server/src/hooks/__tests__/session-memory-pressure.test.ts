@@ -39,6 +39,8 @@ const ctx = (partial: Partial<Parameters<typeof memoryEvictionCandidatesOf>[1]> 
     ['pending', true],
     ['cron', true],
     ['recent', true],
+    ['terminal', true],
+    ['viewing', true],
     ['dead', false],
   ]),
   hasRunningActivity: (id: string) => id === 'shell',
@@ -82,6 +84,19 @@ describe('memoryEvictionCandidatesOf（LRU + 保护条件）', () => {
       runningDispatchIds: new Set(['shell']),
       pendingIds: new Set(['pending']),
       cronCountOf: (id) => (id === 'cron' ? 2 : 0),
+    });
+    expect(memoryEvictionCandidatesOf(rows, c).map((r) => r.sessionId)).toEqual(['old']);
+  });
+
+  it('Web 终端被附着、对话页正在查看的活跃会话不淘汰', () => {
+    const rows = [
+      session('terminal', 100),
+      session('viewing', 100),
+      session('old', 100),
+    ];
+    const c = ctx({
+      hasAttachedTerminal: (id) => id === 'terminal',
+      isActivelyViewed: (id) => id === 'viewing',
     });
     expect(memoryEvictionCandidatesOf(rows, c).map((r) => r.sessionId)).toEqual(['old']);
   });
@@ -192,9 +207,10 @@ describe('MemoryPressureEvictor（压力态迟滞、冷却、只淘汰最旧）'
     expect(h.stopped).toEqual([]);
   });
 
-  it('stop 失败记录日志、不标记已淘汰，下轮可重试', async () => {
+  it('stop 失败记录日志、按退避下轮重试且期间不标记已淘汰', async () => {
     let fail = true;
     const h = makeDeps({
+      listSessions: () => [session('older', 120)],
       stopSession: async (id) => {
         h.stopped.push(id);
         return fail ? { ok: false, error: 'boom' } : { ok: true };
@@ -205,7 +221,42 @@ describe('MemoryPressureEvictor（压力态迟滞、冷却、只淘汰最旧）'
     expect(h.logs.some((l) => l.includes('failed: boom'))).toBe(true);
     fail = false;
     h.advance(60_000);
+    expect(await evictor.tick()).toBe(0);
+    h.advance(4 * 60_000);
     expect(await evictor.tick()).toBe(1);
+  });
+
+  it('stop 失败退避期间让位给下一个候选', async () => {
+    const h = makeDeps({
+      stopSession: async (id) => {
+        h.stopped.push(id);
+        return id === 'older' ? { ok: false, error: 'boom' } : { ok: true };
+      },
+    });
+    const evictor = new MemoryPressureEvictor(h.deps);
+    expect(await evictor.tick()).toBe(0);
+    expect(h.stopped).toEqual(['older']);
+    h.advance(60_000);
+    expect(await evictor.tick()).toBe(1);
+    expect(h.stopped).toEqual(['older', 'old']);
+  });
+
+  it('选中后临杀前变活跃（正在查看 / 回合打开）则跳过不杀', async () => {
+    let olderChecks = 0;
+    const viewed = makeDeps({
+      isActivelyViewed: (id) => {
+        if (id !== 'older') return false;
+        olderChecks += 1;
+        return olderChecks > 1;
+      },
+    });
+    expect(await new MemoryPressureEvictor(viewed.deps).tick()).toBe(0);
+    expect(viewed.stopped).toEqual([]);
+    expect(olderChecks).toBe(2);
+
+    const busy = makeDeps({ turnOpenOf: (id) => id === 'older' });
+    expect(await new MemoryPressureEvictor(busy.deps).tick()).toBe(0);
+    expect(busy.stopped).toEqual([]);
   });
 
   it('文件面 durable 定时任务（hasScheduledTasks）命中的会话跳过并继续取下一个', async () => {

@@ -415,6 +415,21 @@ export function useConvThread(deps: {
     },
     [sessionId],
   );
+  useEffect(() => {
+    const ping = (): void => {
+      void api.touchSessionActive(sessionId).catch(() => {});
+    };
+    ping();
+    const timer = window.setInterval(ping, 60_000);
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') ping();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [sessionId]);
   const hiddenWhileMounted = useRef(minimized);
   useEffect(() => {
     if (minimized) {

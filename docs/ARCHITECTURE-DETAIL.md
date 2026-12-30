@@ -936,7 +936,7 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 - **PTY 后端**：Windows 一律用 node-pty 包内的 `conpty.dll`（`useConptyDll: true`）——系统 ConPTY 的 `ClosePseudoConsole` 在主线程同步等待客户端退出/输出排空，有输出回压时永久死锁（`ClosePseudoConsole` 等排空、JS 事件循环却被它自己阻塞、`_outSocket` 无人消费）。包内版关闭不阻塞、直接终止 shell 树，也不 fork `conpty_console_list_agent`。POSIX 走原有路径。
 - **Primary DA 兜底**：包内 ConPTY 初始化会向终端发 `ESC[c` 问能力并等答复（无终端应答会白等 ~3.5s 才起子进程）。`InstanceManager` 见 DA 查询后留 150ms 窗口，期间无客户端输入 DA 答复就由宿主代答 `ESC[?1;2c`（与 xterm.js 同款）；客户端已答则清定时器不重复。
 - **kill 语义**：`InstanceManager.kill/killAll` 对带 Job 的实例也执行 `pty.kill()`（Job 只杀进程树、伪控制台句柄仍要关）；退出时清掉该实例的 DA 定时器。
-- **自愈**：Host 主线程由 worker 线程看门狗心跳守护（15s 无 ping 写 `runtime-host.log` 后 `SIGKILL` 自退，daemon 由断线重连/下次操作重拉）；daemon 侧 `stopHost/shutdownHost` 在 graceful 请求后无条件走 `killStaleHostProcess`（扫命令行 `host-entry`+dataDir→请求 graceful→给 3s 退场→仍在才清），`ensureHost` 在 pipe 在位但 connect 连续超时（重试耗尽）时清僵尸重拉一次。
+- **自愈**：Host 主线程由 worker 线程看门狗心跳守护（单调时钟 `performance.now()`；30s 无 ping 写 `runtime-host.log` 后 `SIGKILL` 自退，daemon 由断线重连/下次操作重拉）；worker 自身 tick 间隔 >5s 视为整机冻结/休眠（如 WSL 全核编译、换页）——重置心跳不误杀，只有 worker 节拍正常而主线程持续无响应才算死锁。**内存压力回收**（`hooks/session-memory-pressure.ts`）：低水位下按 `lastSeenAt` LRU 只关闲置会话实例（`killInstance` / 外部窗 `closePane`，绝不停止或重启 Runtime Host）；活跃保护 = 回合开着、运行中活动、待答问题、运行中派发、cron/durable 任务、Web 终端有客户端附着（`TerminalGateway.hasClients`）、对话页在场心跳（`/sessions/:id/active`，5 分钟 TTL）、`minIdleMs` 空闲窗；临杀前再核一次活跃态，关闭失败按 5m→10m→20m→30m 退避且退避期让位给下一个候选。daemon 侧 `stopHost/shutdownHost` 在 graceful 请求后无条件走 `killStaleHostProcess`（扫命令行 `host-entry`+dataDir→请求 graceful→给 3s 退场→仍在才清），`ensureHost` 在 pipe 在位但 connect 连续超时（重试耗尽）时清僵尸重拉一次。
 - **沙箱数值注意**：sandbox 的 Job 只做资源限制，不是这条 PTY 生命周期的一部分。
 
 ## §16 数据目录三档与搬迁

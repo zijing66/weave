@@ -160,7 +160,7 @@ export const settingsZh = {
   'settings.secondsUnit': '秒',
   'settings.memoryPressure': '内存压力自动回收',
   'settings.memoryPressureHint':
-    '可用物理内存低于低水位时，按最近活跃时间回收闲置的已开启会话（运行中、带定时任务、刚操作过的跳过）。',
+    '可用物理内存低于低水位时，按最近活跃时间回收闲置的已开启会话；运行中、带定时任务、Web 终端打开中、对话页正在查看、刚操作过的活跃会话一律跳过。',
   'settings.memoryPressureEnable': '启用自动回收',
   'settings.memoryPressureLow': '低水位',
   'settings.memoryPressureHigh': '恢复水位',
@@ -464,7 +464,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'settings.secondsUnit': 's',
   'settings.memoryPressure': 'Reclaim under memory pressure',
   'settings.memoryPressureHint':
-    'When available physical memory drops below the low watermark, closes idle open sessions least recently active (busy, scheduled, or recently used sessions are skipped).',
+    'When available physical memory drops below the low watermark, closes idle open sessions least recently active; busy, scheduled, Web-terminal-open, currently viewed, or recently used sessions are skipped.',
   'settings.memoryPressureEnable': 'Enable automatic reclaim',
   'settings.memoryPressureLow': 'Low watermark',
   'settings.memoryPressureHigh': 'Recovery watermark',

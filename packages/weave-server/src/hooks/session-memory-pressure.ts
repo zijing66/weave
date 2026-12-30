@@ -15,9 +15,10 @@ import type { SessionRow } from '../repositories/session-rows.js';
  * 及其 MCP 子进程；会话行与对话保留，之后可照常 resume。
  *
  * 保护条件：回合开着（turnOpen）、有运行中的子 agent / 后台 shell / workflow、
- * 有待答问题、有运行中的派发、带定时任务（cron）的会话、以及 minIdleMs 内刚有
- * 活动的会话不淘汰。压力态带迟滞：低于 low 进入，高于 high 退出；每轮按
- * maxEvictPerRound 限流、批次间 cooldownMs 冷却。
+ * 有待答问题、有运行中的派发、带定时任务（cron）的会话、Web 终端正被客户端附着、
+ * 对话页正在查看（在场心跳）、以及 minIdleMs 内刚有活动的会话不淘汰。压力态带
+ * 迟滞：低于 low 进入，高于 high 退出；每轮按 maxEvictPerRound 限流、批次间
+ * cooldownMs 冷却。
  */
 
 export interface MemorySample {
@@ -42,7 +43,24 @@ export interface EvictionCandidateContext {
   pendingIds: ReadonlySet<string>;
   runningDispatchIds: ReadonlySet<string>;
   cronCountOf: (sessionId: string) => number;
+  hasAttachedTerminal?: (sessionId: string) => boolean;
+  isActivelyViewed?: (sessionId: string) => boolean;
   minIdleMs: number;
+}
+
+function isActiveSession(
+  sessionId: string,
+  ctx: EvictionCandidateContext,
+  turnOpen?: boolean | null,
+): boolean {
+  if (turnOpen === true) return true;
+  if (ctx.hasRunningActivity(sessionId)) return true;
+  if (ctx.pendingIds.has(sessionId)) return true;
+  if (ctx.runningDispatchIds.has(sessionId)) return true;
+  if (ctx.cronCountOf(sessionId) > 0) return true;
+  if (ctx.hasAttachedTerminal?.(sessionId)) return true;
+  if (ctx.isActivelyViewed?.(sessionId)) return true;
+  return false;
 }
 
 /** 选出可淘汰的会话（最久未活跃在前）；所有保护条件都在这里判定。 */
@@ -53,11 +71,7 @@ export function memoryEvictionCandidatesOf(
   return rows
     .filter((row) => {
       if (ctx.liveness.get(row.sessionId) !== true) return false;
-      if (row.turnOpen === true) return false;
-      if (ctx.hasRunningActivity(row.sessionId)) return false;
-      if (ctx.pendingIds.has(row.sessionId)) return false;
-      if (ctx.runningDispatchIds.has(row.sessionId)) return false;
-      if (ctx.cronCountOf(row.sessionId) > 0) return false;
+      if (isActiveSession(row.sessionId, ctx, row.turnOpen)) return false;
       const seen = Date.parse(row.lastSeenAt);
       return Number.isFinite(seen) && ctx.now - seen >= ctx.minIdleMs;
     })
@@ -104,6 +118,9 @@ export interface MemoryPressureEvictorDeps {
   pendingIds: () => ReadonlySet<string>;
   runningDispatchIds: () => ReadonlySet<string>;
   cronCountOf: (sessionId: string) => number;
+  hasAttachedTerminal?: (sessionId: string) => boolean;
+  isActivelyViewed?: (sessionId: string) => boolean;
+  turnOpenOf?: (sessionId: string) => boolean | null;
   /** 文件面定时任务（durable cron）等异步检查；命中即保护。 */
   hasScheduledTasks?: (row: SessionRow) => Promise<boolean> | boolean;
   stopSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -119,6 +136,9 @@ function formatMb(bytes: number): number {
   return Math.round(bytes / 1024 / 1024);
 }
 
+const STOP_FAILURE_BASE_MS = 5 * 60_000;
+const STOP_FAILURE_MAX_MS = 30 * 60_000;
+
 export class MemoryPressureEvictor {
   private timer: NodeJS.Timeout | null = null;
   private pressure = false;
@@ -126,6 +146,7 @@ export class MemoryPressureEvictor {
   private running = false;
   private stopped = false;
   private readonly evictedAt = new Map<string, number>();
+  private readonly failedUntil = new Map<string, { attempts: number; until: number }>();
 
   constructor(private readonly deps: MemoryPressureEvictorDeps) {}
 
@@ -168,10 +189,14 @@ export class MemoryPressureEvictor {
       pendingIds: this.deps.pendingIds(),
       runningDispatchIds: this.deps.runningDispatchIds(),
       cronCountOf: this.deps.cronCountOf,
+      hasAttachedTerminal: this.deps.hasAttachedTerminal,
+      isActivelyViewed: this.deps.isActivelyViewed,
       minIdleMs: settings.minIdleMs,
     }).filter((row) => {
       const last = this.evictedAt.get(row.sessionId);
-      return last === undefined || now - last >= settings.minIdleMs;
+      if (last !== undefined && now - last < settings.minIdleMs) return false;
+      const failed = this.failedUntil.get(row.sessionId);
+      return failed === undefined || now >= failed.until;
     });
 
     if (candidates.length === 0) {
@@ -191,6 +216,23 @@ export class MemoryPressureEvictor {
     }
     let evicted = 0;
     for (const row of batch) {
+      const nowCtx: EvictionCandidateContext = {
+        now,
+        liveness: this.deps.livenessOf(),
+        hasRunningActivity: this.deps.hasRunningActivity,
+        pendingIds: this.deps.pendingIds(),
+        runningDispatchIds: this.deps.runningDispatchIds(),
+        cronCountOf: this.deps.cronCountOf,
+        hasAttachedTerminal: this.deps.hasAttachedTerminal,
+        isActivelyViewed: this.deps.isActivelyViewed,
+        minIdleMs: settings.minIdleMs,
+      };
+      if (
+        nowCtx.liveness.get(row.sessionId) !== true ||
+        isActiveSession(row.sessionId, nowCtx, this.deps.turnOpenOf?.(row.sessionId))
+      ) {
+        continue;
+      }
       let result: { ok: boolean; error?: string };
       try {
         result = await this.deps.stopSession(row.sessionId);
@@ -213,12 +255,19 @@ export class MemoryPressureEvictor {
       if (result.ok) {
         evicted++;
         this.evictedAt.set(row.sessionId, now);
+        this.failedUntil.delete(row.sessionId);
         this.log(
           `evicted ${row.sessionId} (idle ${Math.round(idleMs / 1000)}s, available ${freePercent.toFixed(1)}%)`,
         );
       } else {
+        const attempts = (this.failedUntil.get(row.sessionId)?.attempts ?? 0) + 1;
+        const backoffMs = Math.min(
+          STOP_FAILURE_MAX_MS,
+          STOP_FAILURE_BASE_MS * 2 ** (attempts - 1),
+        );
+        this.failedUntil.set(row.sessionId, { attempts, until: now + backoffMs });
         this.log(
-          `evict ${row.sessionId} failed: ${result.error ?? 'unknown error'} (idle ${Math.round(idleMs / 1000)}s)`,
+          `evict ${row.sessionId} failed: ${result.error ?? 'unknown error'} (idle ${Math.round(idleMs / 1000)}s, retry in ${Math.round(backoffMs / 1000)}s)`,
         );
       }
     }
