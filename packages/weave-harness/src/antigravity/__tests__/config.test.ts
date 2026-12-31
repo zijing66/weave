@@ -60,7 +60,8 @@ describe('ANTIGRAVITY_CONFIG 两档读写', () => {
     expect(user.keys.some((k) => k.key.startsWith('gateway.'))).toBe(false);
     expect(user.keys.some((k) => k.key === 'modelProvider')).toBe(true);
     const global = ANTIGRAVITY_CONFIG.catalog('global');
-    expect(global.keys.every((k) => k.key.startsWith('gateway.'))).toBe(true);
+    expect(global.keys.every((k) => k.key.startsWith('gateway.') || k.key === 'models')).toBe(true);
+    expect(global.keys.some((k) => k.key === 'models')).toBe(true);
   });
 
   it('user 档写盘保留 statusLine / trustedWorkspaces 等未知键', async () => {
@@ -91,13 +92,13 @@ describe('ANTIGRAVITY_CONFIG 两档读写', () => {
 });
 
 describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
-  it('落 global 档；apply 合并 gateway 键 + sideEffects 补 modelProvider', () => {
+  it('落 global 档；apply 写 cc-switch 同形 gateway + models（不再写 settings customModels）', () => {
     const gw = ANTIGRAVITY_CONFIG.gateway!;
     expect(gw.file).toBe('global');
     expect(gw.wireFormats.map((w) => w.id)).toEqual(['genai', 'openai']);
     const out = gw.apply({
       view: { gateway: { enabled: false, url: 'old' }, unknownKey: 1 },
-      baseUrl: 'http://gw:80',
+      baseUrl: 'http://gw:80/v1beta/',
       authToken: 'sk',
       model: 'm1',
       wireFormat: 'genai',
@@ -106,17 +107,19 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
       enabled: true,
       url: 'http://gw:80',
       apiKey: 'sk',
-      defaultModel: 'm1',
       wireProtocol: 'genai',
+      customHeaders: { 'x-goog-api-key': 'sk' },
     });
+    expect(out.values.models).toEqual({ defaultModelId: 'm1', list: [{ modelId: 'm1' }] });
     expect(out.values.unknownKey).toBe(1);
-    expect(out.sideEffects).toEqual([{ file: 'user', values: { modelProvider: 'gemini' } }]);
+    expect(out.sideEffects).toEqual([{ file: 'user', values: { modelProvider: undefined } }]);
   });
 
-  it('configured：url+apiKey 齐给 ok，缺一 pending 带 detail', () => {
+  it('configured：enabled+url+apiKey 齐给 ok，缺一 pending 带 detail', () => {
     const gw = ANTIGRAVITY_CONFIG.gateway!;
-    expect(gw.configured({ gateway: { url: 'u', apiKey: 'k' } }).state).toBe('ok');
-    const partial = gw.configured({ gateway: { url: 'u' } });
+    expect(gw.configured({ gateway: { enabled: true, url: 'u', apiKey: 'k' } }).state).toBe('ok');
+    expect(gw.configured({ gateway: { enabled: false, url: 'u', apiKey: 'k' } }).state).toBe('pending');
+    const partial = gw.configured({ gateway: { enabled: true, url: 'u' } });
     expect(partial.state).toBe('pending');
     expect(partial.detail).toContain('apiKey');
   });
@@ -127,7 +130,7 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
     expect(out.values.gateway.wireProtocol).toBe('genai');
   });
 
-  it('apply 带 models 清单：customModels 合并进 sideEffect user 值（手配条目保留）、defaultModel 取 tier', () => {
+  it('apply 带 models 清单：写 models.defaultModelId + list（tier=default 选中）', () => {
     const gw = ANTIGRAVITY_CONFIG.gateway!;
     const out = gw.apply({
       view: { gateway: { url: 'old' } },
@@ -137,24 +140,18 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
         { id: 'm1', tier: 'default', name: 'Model One' },
         { id: 'm2' },
       ],
-      sideViews: {
-        user: { modelProvider: 'gemini', customModels: { keep: { modelName: 'keep', url: 'http://x', thinkingLevel: 'high' } } },
-      },
       wireFormat: 'genai',
     });
-    expect(out.values.gateway.defaultModel).toBe('m1');
+    expect(out.values.models).toEqual({
+      defaultModelId: 'm1',
+      list: [{ modelId: 'm1', displayName: 'Model One' }, { modelId: 'm2' }],
+    });
     const side = out.sideEffects![0]!;
     expect(side.file).toBe('user');
-    expect(side.values['modelProvider']).toBe('gemini');
-    // 档案清单条目 upsert；用户手配的 keep 条目原样保留
-    expect(side.values['customModels']).toEqual({
-      keep: { modelName: 'keep', url: 'http://x', thinkingLevel: 'high' },
-      m1: { modelName: 'm1', displayName: 'Model One' },
-      m2: { modelName: 'm2' },
-    });
+    expect(side.values).toEqual({ modelProvider: undefined });
   });
 
-  it('apply 带 models 但无 tier=default：defaultModel 不动（档案不带默认位）', () => {
+  it('apply 带 models 但无 tier=default：取首条为 defaultModelId', () => {
     const gw = ANTIGRAVITY_CONFIG.gateway!;
     const out = gw.apply({
       view: { gateway: { defaultModel: 'existing' } },
@@ -163,7 +160,20 @@ describe('ANTIGRAVITY_CONFIG.gateway（网关子面）', () => {
       models: [{ id: 'm1' }],
       wireFormat: 'genai',
     });
-    expect(out.values.gateway.defaultModel).toBe('existing');
+    expect(out.values.models).toEqual({ defaultModelId: 'm1', list: [{ modelId: 'm1' }] });
+  });
+
+  it('reset：清 gateway 与 models（官方登录），并撤掉 settings modelProvider', () => {
+    const gw = ANTIGRAVITY_CONFIG.gateway!;
+    const out = gw.reset({
+      gateway: { enabled: true, url: 'u', apiKey: 'k' },
+      models: { defaultModelId: 'm1', list: [{ modelId: 'm1' }] },
+      plugins: { x: 1 },
+    });
+    expect(out.values.gateway).toBeUndefined();
+    expect(out.values.models).toBeUndefined();
+    expect(out.values.plugins).toEqual({ x: 1 });
+    expect(out.sideEffects).toEqual([{ file: 'user', values: { modelProvider: undefined } }]);
   });
 });
 

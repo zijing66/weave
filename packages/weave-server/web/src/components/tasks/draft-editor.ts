@@ -1,4 +1,5 @@
 import type { CommandInputModeRow, HarnessCommandRow, RecognizedRef, UploadFile } from '@/lib/api';
+import { cleanRefName } from '@/lib/hook-payload';
 import { isImageUpload } from './attach';
 import type { PickItem, PickTarget } from './FilePicker';
 
@@ -184,10 +185,16 @@ export function serializeDraft(root: Node | null): string {
       // 会话目标胶囊 = 收件人标注：`#<id>「<名字>」`——id 是标识（重名/改名都不
       // 影响判断），名字是宿主 SendMessage 唯一能寻址的形态：它的解析器只认
       // 名字 / `名字 [ref]` / agent id / uds|bridge，session id 不是地址
-      if ('session' in t) return t.name ? `#${t.session}「${t.name}」` : `#${t.session}`;
+      if ('session' in t) {
+        const name = cleanRefName(t.name);
+        return name ? `#${t.session}「${name}」` : `#${t.session}`;
+      }
       // 项目目标胶囊 = 纯上下文标注：`#p<id>「<项目名>」`（p 前缀与会话 id 区分，
       // 模型据此知道指向的是整个项目；weave 不代做动作）
-      if ('project' in t) return t.name ? `#p${t.project}「${t.name}」` : `#p${t.project}`;
+      if ('project' in t) {
+        const name = cleanRefName(t.name);
+        return name ? `#p${t.project}「${name}」` : `#p${t.project}`;
+      }
       // 附件胶囊：文件 = 路径；图片 = 独立成行的路径（前后补行边界）
       if (!isImageUpload({ mediaType: t.mediaType })) return t.path;
       // 行边界 = 没有邻居，或邻居是文本且贴着的那头已是换行；胶囊邻居（序列化成

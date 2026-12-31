@@ -99,6 +99,29 @@ describe('agyGatewayModelOf（launchArgs 的 --model 来源）', () => {
     }
   });
 
+  it('models.defaultModelId 优先于 legacy gateway.defaultModel', async () => {
+    await writeConfig({
+      gateway: { enabled: true, url: 'http://gw', defaultModel: 'legacy-model' },
+      models: { defaultModelId: 'cc-model', list: [{ modelId: 'cc-model' }] },
+    });
+    expect(await agyGatewayModelOf()).toBe('cc-model');
+  });
+
+  it('cc-switch 官方卡：config 无 gateway（或 enabled=false）不取模型', async () => {
+    await writeConfig({ models: { defaultModelId: 'stale', list: [{ modelId: 'stale' }] } });
+    const home2 = process.env.AGY_SHARED_HOME!;
+    await mkdir(path.join(home2, '.gemini', 'antigravity-cli'), { recursive: true });
+    await writeFile(path.join(home2, '.gemini', 'antigravity-cli', 'settings.json'), JSON.stringify({}), 'utf-8');
+    const savedHome = process.env.AGY_HOME;
+    process.env.AGY_HOME = home2;
+    try {
+      expect(await agyGatewayModelOf()).toBeNull();
+    } finally {
+      if (savedHome === undefined) delete process.env.AGY_HOME;
+      else process.env.AGY_HOME = savedHome;
+    }
+  });
+
   it('全空档 → null（launchFlags 不加 --model）', async () => {
     const home2 = process.env.AGY_SHARED_HOME!;
     await mkdir(path.join(home2, '.gemini', 'antigravity-cli'), { recursive: true });

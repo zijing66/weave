@@ -13,8 +13,8 @@ import type {
   ConfigSurface,
 } from '../driver.js';
 import { CODEX_CONFIG_GROUPS, CODEX_CONFIG_KEYS } from './config-catalog.generated.js';
-import { codexHome } from './home.js';
-import { CodexTomlCorruptError, setTomlValueInText } from './toml.js';
+import { codexConfigDir, codexHome } from './home.js';
+import { CodexTomlCorruptError, removeTomlSection, removeTomlValueInText, setTomlValueInText } from './toml.js';
 
 type FileCtx = { projectPath: string | null; homedir: string };
 
@@ -26,7 +26,7 @@ const FILES: ReadonlyArray<{ id: ConfigFileId; profiles: boolean }> = [
 function pathOf(id: ConfigFileId, ctx: FileCtx): string {
   switch (id) {
     case 'user':
-      return path.join(codexHome(ctx.homedir), 'config.toml');
+      return path.join(codexConfigDir(ctx.homedir), 'config.toml');
     case 'project':
       return path.join(ctx.projectPath ?? '', '.codex', 'config.toml');
     default:
@@ -48,8 +48,31 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** codex 自定义 provider 的条目 id（与既有 id 冲突时覆盖同条）。 */
-export const CODEX_GATEWAY_PROVIDER_ID = 'weave-gateway';
+/** codex 自定义 provider 的条目 id——与 cc-switch 同一个 `custom` 表（两工具来回切不互留孤儿表）。 */
+export const CODEX_GATEWAY_PROVIDER_ID = 'custom';
+/** 旧版 weave 写的 provider id；读写时迁移/清理。 */
+const LEGACY_GATEWAY_PROVIDER_ID = 'weave-gateway';
+
+/** cc-switch 的 codex 关键顶层键：切路时先清，再写目标 provider 的值。 */
+const CODEX_FLOOR_TOP = [
+  'model_provider',
+  'openai_base_url',
+  'model',
+  'review_model',
+  'model_reasoning_effort',
+  'plan_mode_reasoning_effort',
+  'disable_response_storage',
+  'model_catalog_json',
+  'experimental_bearer_token',
+  'base_url',
+  'wire_api',
+] as const;
+const CODEX_FLOOR_NESTED: ReadonlyArray<readonly [string, string]> = [
+  ['agents', 'default_subagent_model'],
+  ['agents', 'default_subagent_reasoning_effort'],
+  ['memories', 'extract_model'],
+  ['memories', 'consolidation_model'],
+];
 
 /**
  * weave 写进 config.toml 的键（按当前值判）。codex 的写入有两扇门——weave 的
@@ -85,10 +108,53 @@ function resolveCatalogPath(raw: string, home: string): string {
 export async function modelsOf(input: {
   values: Record<string, unknown>;
   homedir?: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  authToken?: string | null;
+  timeoutMs?: number;
+  mode?: 'test' | 'list';
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: 'ok' | 'set' | 'none' }> {
+  const providers = isPlainObject(input.values['model_providers'])
+    ? (input.values['model_providers'] as Record<string, unknown>)
+    : {};
+  const activeId = typeof input.values['model_provider'] === 'string' ? input.values['model_provider'] : '';
+  const active =
+    activeId && activeId !== 'openai' && isPlainObject(providers[activeId])
+      ? (providers[activeId] as Record<string, unknown>)
+      : null;
+  const providerUrl = active && typeof active['base_url'] === 'string' ? active['base_url'] : '';
+  const providerToken =
+    active && typeof active['experimental_bearer_token'] === 'string' ? active['experimental_bearer_token'] : '';
+  const baseUrl = (input.baseUrl || providerUrl).trim().replace(/\/+$/, '');
+  const token = (input.authToken || input.apiKey || providerToken).trim();
+  const testOnly = input.mode === 'test';
+
+  if (baseUrl && token) {
+    const candidates = /\/v1$/.test(baseUrl) ? [`${baseUrl}/models`] : [`${baseUrl}/v1/models`, `${baseUrl}/models`];
+    for (const url of candidates) {
+      try {
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
+        });
+        if (!res.ok) continue;
+        const body = (await res.json()) as { data?: unknown };
+        if (!Array.isArray(body.data)) continue;
+        const models: ConfigModelOption[] = [];
+        for (const item of body.data) {
+          if (!isPlainObject(item) || typeof item['id'] !== 'string') continue;
+          models.push({ id: item['id'], ...(typeof item['name'] === 'string' ? { name: item['name'] } : {}) });
+        }
+        return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
+      } catch {
+        // 下一候选
+      }
+    }
+  }
+
   const catalogPath = input.values['model_catalog_json'];
   if (typeof catalogPath !== 'string' || !catalogPath.trim()) {
-    return { models: [], baseUrl: '', credential: 'none' };
+    return { models: [], baseUrl, credential: token ? 'set' : 'none' };
   }
   const target = resolveCatalogPath(catalogPath, input.homedir ?? osHomedir());
   let raw: string;
@@ -114,7 +180,7 @@ export async function modelsOf(input: {
       ...(typeof item['description'] === 'string' ? { createdAt: item['description'] } : {}),
     });
   }
-  return { models, baseUrl: '', credential: 'none' };
+  return { models: testOnly ? [] : models, baseUrl, credential: token ? 'set' : 'none' };
 }
 
 /**
@@ -161,9 +227,10 @@ function codexProjectKey(dir: string): string {
   return process.platform === 'win32' ? dir.toLowerCase() : dir;
 }
 
-/** 网关子面：`model_providers['weave-gateway']` 条目 + `model_provider` 指针，
- * user 档（config.toml）。线格式词表 = catalog 的 wire_api 选项（codex 0.174 起
- * 只剩 responses，chat 会让宿主启动即报错，存量值一律归一）。 */
+/** 网关子面：`model_providers.custom` 条目 + `model_provider = "custom"` 指针，
+ * user 档（config.toml）。落点与键形对齐 cc-switch：官方直连删 `model_provider`
+ * 并清顶层 provider 所有键；第三方路由表固定 `custom`、Key 放条目内
+ * `experimental_bearer_token`（auth.json 只归官方登录）。线格式只剩 responses。 */
 const GATEWAY: ConfigGatewaySurface = {
   file: 'user',
   wireFormats: [{ id: 'responses', label: 'Responses API' }],
@@ -173,16 +240,15 @@ const GATEWAY: ConfigGatewaySurface = {
 
   configured(values) {
     const providers = isPlainObject(values['model_providers']) ? (values['model_providers'] as Record<string, unknown>) : {};
-    // 判据 = 「在用任意自定义 provider」（含用户手写/cc-switch 写的——网关步答
-    // 网关用没用，不是「是不是 weave 写的那条」）：指针非 openai 且指向条目带地址。
     const id = typeof values['model_provider'] === 'string' ? values['model_provider'] : '';
     const active = id && id !== 'openai' && isPlainObject(providers[id]) ? (providers[id] as Record<string, unknown>) : null;
     if (active && typeof active['base_url'] === 'string' && active['base_url']) {
       return { state: 'ok', detail: id };
     }
-    // 不在用自定义 provider 时：weave 条目还在但指针没指上 → 提示
-    const weaveEntry = isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : null;
-    const url = weaveEntry && typeof weaveEntry['base_url'] === 'string' && weaveEntry['base_url'] ? weaveEntry['base_url'] : null;
+    const customEntry = isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID])
+      ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>)
+      : null;
+    const url = customEntry && typeof customEntry['base_url'] === 'string' && customEntry['base_url'] ? customEntry['base_url'] : null;
     return { state: 'pending', detail: url ? 'model_provider not pointed' : undefined };
   },
 
@@ -191,8 +257,8 @@ const GATEWAY: ConfigGatewaySurface = {
     const providers = {
       ...(isPlainObject(view['model_providers']) ? (view['model_providers'] as Record<string, unknown>) : {}),
     };
+    delete providers[LEGACY_GATEWAY_PROVIDER_ID];
     providers[CODEX_GATEWAY_PROVIDER_ID] = {
-      ...(isPlainObject(providers[CODEX_GATEWAY_PROVIDER_ID]) ? (providers[CODEX_GATEWAY_PROVIDER_ID] as Record<string, unknown>) : {}),
       name: 'weave gateway',
       base_url: baseUrl,
       wire_api: 'responses',
@@ -200,8 +266,21 @@ const GATEWAY: ConfigGatewaySurface = {
       ...(authToken ? { experimental_bearer_token: authToken } : {}),
     };
     const values: Record<string, unknown> = { ...view, model_providers: providers, model_provider: CODEX_GATEWAY_PROVIDER_ID };
+    for (const key of CODEX_FLOOR_TOP) {
+      if (key !== 'model_provider' && key !== 'model') delete values[key];
+    }
+    for (const [parent, key] of CODEX_FLOOR_NESTED) {
+      const table = values[parent];
+      if (isPlainObject(table)) {
+        const next = { ...table };
+        delete next[key];
+        if (Object.keys(next).length > 0) values[parent] = next;
+        else delete values[parent];
+      }
+    }
     const chosen = model ?? models?.find((m) => m.tier === 'default' && m.id)?.id ?? models?.find((m) => m.id)?.id;
     if (chosen) values['model'] = chosen;
+    else delete values['model'];
     return { values };
   },
 
@@ -218,10 +297,27 @@ const GATEWAY: ConfigGatewaySurface = {
     };
   },
 
-  /** 切回官方：model_provider 指回 openai（ChatGPT 官方登录继续；weave-gateway
-   * 条目留着不指向即无效，不删——下次切回自定义网关免重录）。 */
+  /** 切回官方：删 model_provider 并清顶层 provider 键（官方登录继续）；custom 表留着
+   * 不指向（旧会话按 provider id 分桶仍可 resume）。 */
   reset(view) {
-    return { values: { ...view, model_provider: 'openai' } };
+    const values: Record<string, unknown> = { ...view };
+    for (const key of CODEX_FLOOR_TOP) delete values[key];
+    for (const [parent, key] of CODEX_FLOOR_NESTED) {
+      const table = values[parent];
+      if (isPlainObject(table)) {
+        const next = { ...table };
+        delete next[key];
+        if (Object.keys(next).length > 0) values[parent] = next;
+        else delete values[parent];
+      }
+    }
+    const providers = isPlainObject(values['model_providers']) ? { ...(values['model_providers'] as Record<string, unknown>) } : null;
+    if (providers) {
+      delete providers[LEGACY_GATEWAY_PROVIDER_ID];
+      if (Object.keys(providers).length > 0) values['model_providers'] = providers;
+      else delete values['model_providers'];
+    }
+    return { values };
   },
 };
 
@@ -323,7 +419,7 @@ export const CODEX_CONFIG: ConfigSurface = {
 
   async write(file, ctx, values) {
     const target = pathOf(file, ctx);
-    // 读原文（缺 = 空文档），把词表内的顶层键并回去，其余键原样保留
+    // 读原文（缺 = 空文档），行级只改词表内顶层键，保留注释/键序/用户表
     let text = '';
     try {
       text = await fs.readFile(target, 'utf-8');
@@ -339,17 +435,38 @@ export const CODEX_CONFIG: ConfigSurface = {
       );
     }
     const tops = topKeysOf(file);
-    const next: Record<string, unknown> = { ...current };
-    for (const key of Object.keys(current)) {
-      if (tops.has(key) && !(key in values)) delete next[key];
+    let edited = text;
+    for (const top of tops) {
+      const has = Object.prototype.hasOwnProperty.call(values, top);
+      if (has) edited = applyTomlEdit(edited, [top], current[top], values[top]);
+      else if (current[top] !== undefined) edited = removeTomlEdit(edited, [top], current[top]);
     }
-    for (const [k, v] of Object.entries(values)) {
-      if (!tops.has(k.split('.')[0])) continue;
-      next[k] = v;
+    let verified: Record<string, unknown> | null = null;
+    try {
+      const parsed = parse(edited) as unknown;
+      verified = isPlainObject(parsed) ? parsed : null;
+    } catch {
+      verified = null;
     }
-    const serialized = serializeToml(next);
+    const matches =
+      verified !== null &&
+      [...tops].every((top) => {
+        const want = Object.prototype.hasOwnProperty.call(values, top) ? values[top] : undefined;
+        return sameTomlValue(verified[top], want);
+      });
+    if (!matches) {
+      const next: Record<string, unknown> = { ...current };
+      for (const key of Object.keys(current)) {
+        if (tops.has(key) && !(key in values)) delete next[key];
+      }
+      for (const [k, v] of Object.entries(values)) {
+        if (!tops.has(k.split('.')[0])) continue;
+        next[k] = v;
+      }
+      edited = serializeToml(next);
+    }
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, serialized, 'utf-8');
+    await fs.writeFile(target, edited, 'utf-8');
   },
 
   managedKeys: managedKeysOf,
@@ -433,4 +550,68 @@ function renderStringValue(s: string): string {
   const literalSafe = !s.includes("'") && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\n]/.test(s);
   if (hasBackslash && literalSafe) return `'${s}'`;
   return JSON.stringify(s);
+}
+
+function sameTomlValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => sameTomlValue(v, b[i]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ak = Object.keys(a).filter((k) => a[k] !== undefined);
+    const bk = Object.keys(b).filter((k) => b[k] !== undefined);
+    if (ak.length !== bk.length) return false;
+    return ak.every((k) => k in b && sameTomlValue(a[k], b[k]));
+  }
+  return false;
+}
+
+function removeTomlEdit(text: string, path: readonly string[], current: unknown): string {
+  if (isPlainObject(current)) {
+    const stripped = removeTomlValueInText(text, path).text;
+    return removeTomlSection(stripped, [...path]).text;
+  }
+  return removeTomlValueInText(text, path).text;
+}
+
+function setTomlObject(text: string, path: readonly string[], value: Record<string, unknown>): string {
+  let next = text;
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue;
+    if (isPlainObject(v)) next = setTomlObject(next, [...path, k], v);
+    else next = setTomlValueInText(next, [...path, k], v);
+  }
+  return next;
+}
+
+function applyTomlEdit(
+  text: string,
+  path: readonly string[],
+  current: unknown,
+  desired: unknown,
+): string {
+  if (desired === undefined) {
+    return current === undefined ? text : removeTomlEdit(text, path, current);
+  }
+  if (sameTomlValue(current, desired)) return text;
+  if (isPlainObject(desired)) {
+    if (Object.keys(desired).length === 0) {
+      return current === undefined ? text : removeTomlEdit(text, path, current);
+    }
+    if (isPlainObject(current)) {
+      let next = text;
+      for (const [k, v] of Object.entries(desired)) {
+        next = applyTomlEdit(next, [...path, k], current[k], v);
+      }
+      for (const [k, v] of Object.entries(current)) {
+        if (!Object.prototype.hasOwnProperty.call(desired, k)) {
+          next = removeTomlEdit(next, [...path, k], v);
+        }
+      }
+      return next;
+    }
+    const cleared = current === undefined ? text : removeTomlEdit(text, path, current);
+    return setTomlObject(cleared, path, desired);
+  }
+  return setTomlValueInText(text, path, desired);
 }

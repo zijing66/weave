@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import type { AuthProbeSurface } from '../driver.js';
-import { agyHome } from './home.js';
+import { agyHome, agySharedConfigDir } from './home.js';
 
 /**
  * agy 的认证态探测（第 4 阶段，2026-12-05 ACP 活体定案）：认证是 `session/new`
@@ -30,7 +30,15 @@ async function sharedGatewayEnabled(home?: string): Promise<boolean> {
       await readFile(path.join(base, '.gemini', 'config', 'config.json'), 'utf-8'),
     ) as Record<string, unknown>;
     const gw = raw['gateway'];
-    return gw !== null && typeof gw === 'object' && (gw as Record<string, unknown>)['enabled'] === true;
+    if (gw === null || typeof gw !== 'object' || Array.isArray(gw)) return false;
+    const rec = gw as Record<string, unknown>;
+    return (
+      rec['enabled'] === true &&
+      typeof rec['url'] === 'string' &&
+      rec['url'] !== '' &&
+      typeof rec['apiKey'] === 'string' &&
+      rec['apiKey'] !== ''
+    );
   } catch {
     return false;
   }
@@ -101,20 +109,24 @@ export const ANTIGRAVITY_AUTH_PROBE: AuthProbeSurface = {
   // 认证通过（key 有效、能真跑模型——比拉清单更强，agy 的清单接口本就不通用）。
   async checkGateway(ctx) {
     try {
-      const base = ctx.homedir ?? process.env.AGY_SHARED_HOME ?? os.homedir();
       const gwRaw = JSON.parse(
-        await readFile(path.join(base, '.gemini', 'config', 'config.json'), 'utf-8'),
+        await readFile(path.join(agySharedConfigDir(ctx.homedir), 'config.json'), 'utf-8'),
       ) as Record<string, unknown>;
       const gw = isPlain(gwRaw['gateway']) ? (gwRaw['gateway'] as Record<string, unknown>) : {};
       const url = typeof gw['url'] === 'string' ? gw['url'].replace(/\/$/, '') : '';
       const key = typeof gw['apiKey'] === 'string' ? gw['apiKey'] : '';
-      // 模型名：gateway.defaultModel 优先；直配过没存档案的常态是没这键，从
-      // settings.json customModels 兜底取（首个条目）
-      let model = typeof gw['defaultModel'] === 'string' ? gw['defaultModel'] : '';
+      const block = isPlain(gwRaw['models']) ? (gwRaw['models'] as Record<string, unknown>) : {};
+      // 模型名：models.defaultModelId 优先，legacy gateway.defaultModel、settings customModels 兜底
+      let model =
+        typeof block['defaultModelId'] === 'string'
+          ? block['defaultModelId']
+          : typeof gw['defaultModel'] === 'string'
+            ? gw['defaultModel']
+            : '';
       if (!model) {
         try {
           const settings = JSON.parse(
-            await readFile(path.join(base, '.gemini', 'antigravity-cli', 'settings.json'), 'utf-8'),
+            await readFile(path.join(agyHome(ctx.homedir), 'settings.json'), 'utf-8'),
           ) as Record<string, unknown>;
           const custom = isPlain(settings['customModels']) ? settings['customModels'] : {};
           const first = Object.values(custom)[0];
@@ -124,15 +136,26 @@ export const ANTIGRAVITY_AUTH_PROBE: AuthProbeSurface = {
         }
       }
       if (!url || !key || !model) return { reachable: false, authenticated: false };
+      const root = url.replace(/\/v1(beta)?$/, '');
+      const wire = gw['wireProtocol'] === 'openai' ? 'openai' : 'genai';
       const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': key };
+      if (wire === 'openai') headers['Authorization'] = `Bearer ${key}`;
       const customHeaders = isPlain(gw['customHeaders']) ? gw['customHeaders'] : {};
       for (const [k, v] of Object.entries(customHeaders)) if (typeof v === 'string') headers[k] = v;
-      const res = await fetch(`${url}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        headers,
-        signal: AbortSignal.timeout(30_000),
-        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
-      });
+      const res =
+        wire === 'openai'
+          ? await fetch(`${root}/v1/chat/completions`, {
+              method: 'POST',
+              headers,
+              signal: AbortSignal.timeout(30_000),
+              body: JSON.stringify({ model, max_tokens: 8, messages: [{ role: 'user', content: 'reply: ok' }] }),
+            })
+          : await fetch(`${root}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+              method: 'POST',
+              headers,
+              signal: AbortSignal.timeout(30_000),
+              body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'reply: ok' }] }] }),
+            });
       return { reachable: res.status < 500, authenticated: res.ok };
     } catch {
       return { reachable: false, authenticated: false };

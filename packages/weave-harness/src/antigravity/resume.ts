@@ -30,6 +30,10 @@ export const ANTIGRAVITY_RESUME: ResumeCommandSpec = {
     const model = await agyGatewayModelOf();
     return model ? ['--model', model] : [];
   },
+  headlessFlags: async () => {
+    const model = await agyGatewayModelOf();
+    return model ? ['--model', model] : [];
+  },
   // 1.5.20 起 `-r` 未知 ID 报错而非静默新开；早版行为不可信
   minVersion: '1.5.20',
   launchEnv: () => agyLaunchEnv(),

@@ -1,6 +1,5 @@
-import fs from 'node:fs/promises';
+import fs, { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
 import type {
   ConfigCatalog,
   ConfigFileId,
@@ -11,7 +10,7 @@ import type {
   ConfigModelOption,
   ConfigSurface,
 } from '../driver.js';
-import { agyHome } from './home.js';
+import { agyHome, agySharedConfigDir } from './home.js';
 
 type FileCtx = { projectPath: string | null; homedir: string };
 
@@ -20,9 +19,8 @@ type FileCtx = { projectPath: string | null; homedir: string };
  *  - `user` = `~/.gemini/antigravity-cli/settings.json`（modelProvider /
  *    customModels / statusLine 等宿主自有键）；
  *  - `global` = `~/.gemini/config/config.json`——共享配置面（hooks/permissions
- *    同目录），**网关凭据的持久化落点**（顶层 `gateway` 键，cc-switch 同一落点，
- *    两工具共存互认；serde 字段族 apiKey/enabled/url/wireProtocol/customHeaders/
- *    models/modelOptions/defaultModel/caCertPath）。
+ *    同目录），**网关凭据的持久化落点**（顶层 `gateway` + `models` 键，cc-switch
+ *    同一落点与键形，两工具共存互认）。
  * 实测纪律（1.5.25，2026-12-07）：settings.json 的 env 块 agy 不读（写进去是死
  * 数据）；gateway 的远程 http url 被 https 闸拒——生成路由靠
  * `GOOGLE_GEMINI_BASE_URL` env（spawn 注入，见 gateway-env.ts）指路。未知键
@@ -36,10 +34,7 @@ const FILES: ReadonlyArray<{ id: ConfigFileId; profiles: boolean }> = [
 
 function pathOf(id: ConfigFileId, ctx: FileCtx): string {
   if (id === 'user') return path.join(agyHome(ctx.homedir), 'settings.json');
-  if (id === 'global') {
-    const base = ctx.homedir || process.env.AGY_SHARED_HOME || os.homedir();
-    return path.join(base, '.gemini', 'config', 'config.json');
-  }
+  if (id === 'global') return path.join(agySharedConfigDir(ctx.homedir), 'config.json');
   return '';
 }
 
@@ -135,6 +130,17 @@ const GLOBAL_KEYS: readonly ConfigKeySpec[] = [
     description: 'Extra HTTP headers for gateway requests (e.g. x-goog-api-key).',
     scope: 'global',
   },
+  {
+    key: 'models',
+    group: 'gateway',
+    type: 'object',
+    fields: [
+      { name: 'defaultModelId', type: 'string' },
+      { name: 'list', type: 'array' },
+    ],
+    description: 'Gateway model catalog (defaultModelId + list of model entries).',
+    scope: 'global',
+  },
 ] as const;
 
 const KEYS_BY_FILE: Record<'user' | 'global', readonly ConfigKeySpec[]> = {
@@ -176,6 +182,8 @@ async function readJson(file: string): Promise<Record<string, unknown>> {
  */
 async function modelsOf(input: {
   values: Record<string, unknown>;
+  file?: ConfigFileId;
+  homedir?: string;
   baseUrl?: string | null;
   apiKey?: string | null;
   timeoutMs?: number;
@@ -183,9 +191,29 @@ async function modelsOf(input: {
   probeModel?: string;
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: 'ok' | 'set' | 'none' }> {
   const models: ConfigModelOption[] = [];
-  const custom = input.values['customModels'];
+  const block = isPlainObject(input.values['models']) ? (input.values['models'] as Record<string, unknown>) : {};
+  if (Array.isArray(block['list'])) {
+    for (const item of block['list']) {
+      if (!isPlainObject(item) || typeof item['modelId'] !== 'string') continue;
+      const displayName = typeof item['displayName'] === 'string' ? item['displayName'] : null;
+      models.push({
+        id: item['modelId'],
+        ...(displayName && displayName !== item['modelId'] ? { name: displayName } : {}),
+      });
+    }
+  }
+  let custom = input.values['customModels'];
+  if (!isPlainObject(custom) && input.file === 'user') {
+    try {
+      const raw = JSON.parse(await readFile(path.join(agyHome(input.homedir), 'settings.json'), 'utf-8')) as Record<string, unknown>;
+      custom = raw['customModels'];
+    } catch {
+      custom = null;
+    }
+  }
   if (isPlainObject(custom)) {
     for (const [name, spec] of Object.entries(custom)) {
+      if (models.some((m) => m.id === name)) continue;
       const displayName = isPlainObject(spec) ? spec['displayName'] : null;
       models.push({
         id: name,
@@ -194,7 +222,12 @@ async function modelsOf(input: {
     }
   }
   const gw = isPlainObject(input.values['gateway']) ? (input.values['gateway'] as Record<string, unknown>) : {};
-  const defaultModel = typeof gw['defaultModel'] === 'string' && gw['defaultModel'] ? gw['defaultModel'] : null;
+  const defaultModel =
+    typeof block['defaultModelId'] === 'string' && block['defaultModelId']
+      ? block['defaultModelId']
+      : typeof gw['defaultModel'] === 'string' && gw['defaultModel']
+        ? gw['defaultModel']
+        : null;
   if (defaultModel && !models.some((m) => m.id === defaultModel)) {
     models.unshift({ id: defaultModel });
   }
@@ -304,8 +337,20 @@ async function modelsOf(input: {
   return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
 }
 
-/** 网关子面（首装引导/配置页网关步骤）：落 global 档（config.json gateway 键），
- * settings.json 只补 modelProvider=gemini（spawn 注入硬闸的前提，双文件编排归面）。 */
+function normalizedGatewayUrl(raw: string): string {
+  let url = raw.trim().replace(/\/+$/, '');
+  for (const suffix of ['/v1beta', '/v1']) {
+    if (url.endsWith(suffix)) {
+      url = url.slice(0, -suffix.length).replace(/\/+$/, '');
+      break;
+    }
+  }
+  return url;
+}
+
+/** 网关子面（首装引导/配置页网关步骤）：落 global 档（config.json），键形对齐 cc-switch：
+ * 第三方卡 = `gateway.{enabled,url,apiKey,wireProtocol,customHeaders}` + `models.{defaultModelId,list}`；
+ * 官方 = 两者整块清掉（回 OAuth）。settings.json 只撤旧版写的 modelProvider（cc-switch 同口径，网关模式模型取自 config.json）。 */
 const GATEWAY: ConfigGatewaySurface = {
   file: 'global',
   wireFormats: [
@@ -313,57 +358,63 @@ const GATEWAY: ConfigGatewaySurface = {
     { id: 'openai', label: 'OpenAI (chat/completions)' },
   ],
   defaultWireFormat: 'genai',
-  // 档案清单按 customModels 逐项投影（字段表与词表共用同一份）；defaultModel 取 tier='default'。
+  // 档案清单按逐项字段表编辑（字段表与词表共用同一份）。
   modelFields: CUSTOM_MODEL_FIELDS,
   sideFiles: ['user'],
 
   configured(values) {
     const gw = isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {};
+    const enabled = gw['enabled'] === true;
     const url = typeof gw['url'] === 'string' && gw['url'] ? gw['url'] : null;
     const key = typeof gw['apiKey'] === 'string' && gw['apiKey'] ? gw['apiKey'] : null;
-    if (url && key) return { state: 'ok' };
-    return { state: 'pending', detail: url ? 'missing apiKey' : key ? 'missing url' : undefined };
+    if (enabled && url && key) return { state: 'ok' };
+    return {
+      state: 'pending',
+      detail: !enabled ? 'gateway disabled' : url ? 'missing apiKey' : key ? 'missing url' : undefined,
+    };
   },
 
-  apply({ view, baseUrl, authToken, model, models, sideViews, wireFormat }) {
+  apply({ view, baseUrl, authToken, model, models, wireFormat }) {
+    if (!baseUrl) return { values: view };
+    const wire = wireFormat === 'genai' || wireFormat === 'openai' ? wireFormat : this.defaultWireFormat;
+    const prevGw = isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {};
     const gw: Record<string, unknown> = {
-      ...(isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {}),
+      enabled: true,
+      url: normalizedGatewayUrl(baseUrl),
+      ...(authToken ? { apiKey: authToken } : {}),
+      wireProtocol: wire,
     };
-    if (baseUrl) gw['url'] = baseUrl;
-    if (authToken) gw['apiKey'] = authToken;
-    const dflt = model ?? models?.find((m) => m.tier === 'default' && m.id)?.id;
-    if (dflt) gw['defaultModel'] = dflt;
-    gw['enabled'] = true;
-    gw['wireProtocol'] =
-      wireFormat === 'genai' || wireFormat === 'openai' ? wireFormat : this.defaultWireFormat;
+    const headers = isPlainObject(prevGw['customHeaders']) ? { ...(prevGw['customHeaders'] as Record<string, unknown>) } : {};
+    if (wire === 'genai' && authToken && !Object.keys(headers).some((k) => k.toLowerCase() === 'x-goog-api-key')) {
+      headers['x-goog-api-key'] = authToken;
+    }
+    if (Object.keys(headers).length > 0) gw['customHeaders'] = headers;
+
     const values: Record<string, unknown> = { ...view, gateway: gw };
-    const userValues: Record<string, unknown> = { modelProvider: 'gemini' };
-    if (models && models.length > 0) {
-      // 档案清单 → customModels 逐项投影（合并不删：用户手配的 url/thinkingLevel
-      // 条目保留；customModels 落 user 档——global 档词表不含它，写主档会被滤）。
-      const base = isPlainObject(sideViews?.['user']?.['customModels'])
-        ? (sideViews!['user']!['customModels'] as Record<string, unknown>)
-        : {};
-      const custom: Record<string, unknown> = { ...base };
-      for (const m of models) {
-        if (!m.id) continue;
-        const prev = isPlainObject(custom[m.id]) ? (custom[m.id] as Record<string, unknown>) : {};
-        custom[m.id] = {
-          modelName: m.id,
-          ...prev,
-          ...(m.name && m.name !== m.id && !prev['displayName'] ? { displayName: m.name } : {}),
-        };
-      }
-      userValues['customModels'] = custom;
+    const entries: Array<Record<string, unknown>> = [];
+    for (const m of models ?? []) {
+      if (!m.id) continue;
+      entries.push({
+        modelId: m.id,
+        ...(m.name && m.name !== m.id ? { displayName: m.name } : {}),
+      });
+    }
+    const dflt = model ?? models?.find((m) => m.tier === 'default' && m.id)?.id;
+    if (dflt && !entries.some((e) => e['modelId'] === dflt)) entries.unshift({ modelId: dflt });
+    if (entries.length > 0) {
+      values['models'] = { defaultModelId: dflt ?? (entries[0]!['modelId'] as string), list: entries };
+    } else {
+      delete values['models'];
     }
     return {
       values,
-      sideEffects: [{ file: 'user', values: userValues }],
+      sideEffects: [{ file: 'user', values: { modelProvider: undefined } }],
     };
   },
 
   current(values) {
     const gw = isPlainObject(values['gateway']) ? (values['gateway'] as Record<string, unknown>) : {};
+    if (gw['enabled'] !== true) return null;
     const url = typeof gw['url'] === 'string' ? gw['url'] : '';
     if (!url) return null;
     const key = typeof gw['apiKey'] === 'string' ? gw['apiKey'] : '';
@@ -371,13 +422,16 @@ const GATEWAY: ConfigGatewaySurface = {
     return { baseUrl: url, authToken: key, wireFormat: wf };
   },
 
-  /** 切回官方：关 gateway.enabled（回 OAuth/官方通道；条目键留着，切回免重录）。 */
+  /** 切回官方：清 gateway 与 models 两块（回 OAuth 登录），并撤掉旧版 weave 写的
+   * modelProvider=gemini（留着会让 agy 走 gemini 硬闸要 GEMINI_API_KEY）。 */
   reset(view) {
-    const gw: Record<string, unknown> = {
-      ...(isPlainObject(view['gateway']) ? (view['gateway'] as Record<string, unknown>) : {}),
+    const values: Record<string, unknown> = { ...view };
+    delete values['gateway'];
+    delete values['models'];
+    return {
+      values,
+      sideEffects: [{ file: 'user', values: { modelProvider: undefined } }],
     };
-    gw['enabled'] = false;
-    return { values: { ...view, gateway: gw } };
   },
 };
 
@@ -470,9 +524,8 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
 
   permissions: PERMISSIONS,
 
-  // 模型清单读 user 档 customModels；默认模型写 global 档 gateway 键（spawn 时
-  // 经 --model 下发——agy 内置默认模型多数网关不认）。
-  modelSetting: { file: 'global', key: 'gateway.defaultModel', listFile: 'user' },
+  // 默认模型落 global 档 models.defaultModelId（cc-switch 同落点；spawn 时经 --model 下发）。
+  modelSetting: { file: 'global', key: 'models.defaultModelId', listFile: 'global' },
 
   parseRaw(text) {
     const parsed: unknown = JSON.parse(text);

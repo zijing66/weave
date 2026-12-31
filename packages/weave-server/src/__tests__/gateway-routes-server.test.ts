@@ -218,6 +218,69 @@ describe('POST /harness-config/gateway（models 清单与写前预览）', () =>
     expect((await clearedActivate.json() as { values: unknown }).values).toEqual(emptyExpected);
   });
 
+  it('codex / agy 网关写入落位（cc-switch 同形）并能 reset 清干净', async () => {
+    const savedCodexHome = process.env.CODEX_HOME;
+    const savedAgyHome = process.env.AGY_HOME;
+    const savedAgyShared = process.env.AGY_SHARED_HOME;
+    delete process.env.CODEX_HOME;
+    delete process.env.AGY_HOME;
+    delete process.env.AGY_SHARED_HOME;
+    try {
+      const postH = (harness: string, body: Record<string, unknown>): Promise<Response> =>
+        fetch(`http://127.0.0.1:${port}/harness-config/gateway`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ harness, ...body }),
+        });
+
+      const codexApply = await postH('codex', {
+        action: 'apply',
+        baseUrl: 'https://gw.example',
+        authToken: 'codex-tok',
+        model: 'ftm-flash',
+        wireFormat: 'responses',
+      });
+      expect(codexApply.status).toBe(200);
+      expect(((await codexApply.json()) as { configured: { state: string } }).configured.state).toBe('ok');
+      const codexText = await readFile(path.join(homeDir, '.codex', 'config.toml'), 'utf-8');
+      expect(codexText).toContain('model_provider = "custom"');
+      expect(codexText).toContain('[model_providers.custom]');
+      expect(codexText).toContain('experimental_bearer_token = "codex-tok"');
+      expect(codexText).toContain('model = "ftm-flash"');
+      const codexReset = await postH('codex', { action: 'reset' });
+      expect(codexReset.status).toBe(200);
+      const codexAfter = await readFile(path.join(homeDir, '.codex', 'config.toml'), 'utf-8');
+      expect(codexAfter).not.toContain('model_provider =');
+      expect(codexAfter).toContain('[model_providers.custom]');
+
+      const agyApply = await postH('antigravity', {
+        action: 'apply',
+        baseUrl: 'https://gw.example/v1beta',
+        authToken: 'agy-tok',
+        models: [{ id: 'gemini-4-carbon', tier: 'default' }],
+        wireFormat: 'genai',
+      });
+      expect(agyApply.status).toBe(200);
+      const agyCfg = JSON.parse(await readFile(path.join(homeDir, '.gemini', 'config', 'config.json'), 'utf-8'));
+      expect(agyCfg.gateway.enabled).toBe(true);
+      expect(agyCfg.gateway.url).toBe('https://gw.example');
+      expect(agyCfg.gateway.apiKey).toBe('agy-tok');
+      expect(agyCfg.models).toEqual({ defaultModelId: 'gemini-4-carbon', list: [{ modelId: 'gemini-4-carbon' }] });
+      const agyReset = await postH('antigravity', { action: 'reset' });
+      expect(agyReset.status).toBe(200);
+      const agyAfter = JSON.parse(await readFile(path.join(homeDir, '.gemini', 'config', 'config.json'), 'utf-8'));
+      expect(agyAfter.gateway).toBeUndefined();
+      expect(agyAfter.models).toBeUndefined();
+    } finally {
+      if (savedCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = savedCodexHome;
+      if (savedAgyHome === undefined) delete process.env.AGY_HOME;
+      else process.env.AGY_HOME = savedAgyHome;
+      if (savedAgyShared === undefined) delete process.env.AGY_SHARED_HOME;
+      else process.env.AGY_SHARED_HOME = savedAgyShared;
+    }
+  });
+
   it('preview 按 id 投影已存档案；不存在的 id 404', async () => {
     const list = await post({ action: 'list' });
     const store = (await list.json()) as { gateways: Array<{ id: string }> };

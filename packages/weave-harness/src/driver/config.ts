@@ -156,7 +156,7 @@ export interface ConfigGatewaySurface {
   readonly singleModelField?: boolean;
   /**
    * apply 的 sideEffects 会写哪些档（静态已知）：server 预读这些档现值作
-   * `sideViews` 传入，供面在纯函数里做 side 档的合并投影（agy 的 customModels）。
+   * `sideViews` 传入，供面在纯函数里做 side 档的合并投影（agy 的 settings 撤旧 modelProvider）。
    */
   readonly sideFiles?: readonly ConfigFileId[];
   /** 该档现值里网关配置好没有（进度条步骤判读；不猜——探不到给 pending）。 */

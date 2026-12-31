@@ -11,6 +11,7 @@ import { HookEventRepository } from '../../repositories/hook-events.js';
 import { SessionRepository } from '../../repositories/sessions.js';
 import { HookEventBus, type HookBusMessage } from '../bus.js';
 import { ResumeRunner, type ResumeRunnerDeps, type SpawnLike } from '../resume-runner.js';
+import { HeadlessRunner } from '../headless-runner.js';
 
 const PROJECT_PATH = resolve('/resume-proj');
 const SESSION_ID = 'sess-resume';
@@ -266,5 +267,32 @@ describe('ResumeRunner', () => {
     expect(busEvents).toContainEqual(
       expect.objectContaining({ kind: 'dispatch.finished', dispatchId: dispatch.id, status: 'failed' }),
     );
+  });
+});
+
+describe('HeadlessRunner launchEnv / headlessFlags', () => {
+  it('合并 spec.launchEnv 并前置 headlessFlags（agy 网关 headless 路由）', async () => {
+    const fake = createFakeSpawn();
+    const runner = new HeadlessRunner({ spawnImpl: fake.spawnImpl });
+    runner.run({
+      sessionId: 'sess-agy',
+      cwd: PROJECT_PATH,
+      prompt: '',
+      spec: {
+        supported: true,
+        bin: '/tools/agy',
+        args: () => ['-r', 'id', '-p='],
+        promptStdin: true,
+        launchEnv: async () => ({ GOOGLE_GEMINI_BASE_URL: 'http://gw', GEMINI_API_KEY: 'k' }),
+        headlessFlags: async () => ['--model', 'm1'],
+      },
+      bin: '/tools/agy',
+      onSettle: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]!.args).toEqual(['--model', 'm1', '-r', 'id', '-p=']);
+    expect(fake.calls[0]!.options.env?.['GOOGLE_GEMINI_BASE_URL']).toBe('http://gw');
+    expect(fake.calls[0]!.options.env?.['GEMINI_API_KEY']).toBe('k');
   });
 });

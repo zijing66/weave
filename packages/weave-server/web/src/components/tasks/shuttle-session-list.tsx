@@ -1,7 +1,6 @@
 import { Fragment, type RefObject } from 'react';
 import { Archive, Check, ChevronDown, Loader2 } from 'lucide-react';
 import type { SessionRow } from '@/lib/api';
-import { sessionLabel } from '@/lib/hook-payload';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { SessionStatusIcon } from './SessionStatusIcon';
@@ -11,6 +10,7 @@ import {
   refNameOf,
   shuttleFocusBar,
   shuttleRowClass,
+  shuttleSessionLabel,
   type ShuttlePickedSession,
 } from './session-shuttle-model';
 
@@ -148,7 +148,7 @@ export function ShuttleSessionList({
               ) : (
                 <SessionStatusIcon status={status} harness={(s as SessionRow).harness ?? null} />
               )}
-              <span className="min-w-0 flex-1 truncate">{sessionLabel(s.title, s.sessionId)}</span>
+              <span className="min-w-0 flex-1 truncate">{shuttleSessionLabel(s)}</span>
               {/* 搜索态跨项目平铺：所属项目只有它能区分（层级模式左栏就是上下文） */}
               {flat && pid != null && (
                 <span className="shrink-0 font-mono text-10 text-neutral-600">

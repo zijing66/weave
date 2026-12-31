@@ -59,6 +59,7 @@ import { convUnits, stackUnitsOf } from '../conv-stack';
 import { interleaveOutbox } from '../conv-outbox';
 import { attachedFilesFrom } from '../attach';
 import { exportConversationText, exportConversationMarkdown, exportStamp } from '../conv-export';
+import { cleanRefName, sessionLabel } from '@/lib/hook-payload';
 import type { HookEventRow, SessionMessageRow, UploadFile } from '@/lib/api';
 
 const claude = {
@@ -1277,6 +1278,23 @@ describe('serializeDraft（composer DOM → 要发出去的原文）', () => {
     // 没有名字（老快照/异常）时退回裸 id，别写出空括号
     const bare = el('SPAN', [text('#x')], { 'data-session-target': 'sess-c' });
     expect(serializeDraft(draft([bare]))).toBe('#sess-c');
+  });
+
+  it('⑨-a 会话名里嵌套了 weave 引用（Codex 自动线程名）时剥离内层引用，不写嵌套「」', () => {
+    const nestedName = '#acedddb7-3be2-4869-8362-8e968cd85ad6「weave功能-1209」 你可以帮我定位…';
+    expect(cleanRefName(nestedName)).toBe('你可以帮我定位…');
+    expect(cleanRefName('#acedddb7-3be2-4869-8362-8e968cd85ad6「weave功能-1209」')).toBe('');
+    expect(cleanRefName('weave功能-1209')).toBe('weave功能-1209');
+    expect(sessionLabel(nestedName, '01a2cc8b-7bc4-79f1-bae0-97caf103651c')).toBe('你可以帮我定位…');
+    expect(sessionLabel(null, '01a2cc8b-7bc4-79f1-bae0-97caf103651c')).toBe('01a2cc8b');
+
+    const chip = el('SPAN', [text('#x')], {
+      'data-session-target': '01a2cc8b-7bc4-79f1-bae0-97caf103651c',
+      'data-session-name': nestedName,
+    });
+    expect(serializeDraft(draft([chip]))).toBe(
+      '#01a2cc8b-7bc4-79f1-bae0-97caf103651c「你可以帮我定位…」',
+    );
   });
 
   it('⑨-b 项目目标胶囊：序列化展开成 `#p<id>「<名>」`（p 前缀区分会话）、进快照（sp/n）——纯标注，weave 不代做动作', () => {

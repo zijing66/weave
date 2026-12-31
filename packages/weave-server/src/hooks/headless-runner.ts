@@ -43,6 +43,8 @@ export interface HeadlessRunInput {
   bin: string;
   /** 覆盖 spec.args 的参数来源（编排边级提取的 fork 形态：extractArgs 拼装）。 */
   argsOf?: (sessionId: string) => string[];
+  /** 预现算的 launchEnv（调用方已 await spec.launchEnv() 时传入，spawn 保持同步）。 */
+  env?: Record<string, string>;
   /** 单次超时（毫秒），超时强杀 → timeout；**0 = 不设看门狗**（投递等待发生在
    *  目标会话内的场景，如 prompt 中继——设上限只会把正常投递误判成 timeout）。 */
   timeoutMs?: number;
@@ -115,17 +117,17 @@ export class HeadlessRunner {
     if (this.active.has(input.sessionId)) return false;
     this.active.add(input.sessionId);
     const state = { settled: false };
-    try {
-      this.watch(input, state);
-    } catch (err) {
+    void this.watch(input, state).catch((err) => {
       // spawn 同步异常也走终态路径（闸已占，必须释放）
       this.settle(input, state, { status: 'failed', output: null, error: toMessage(err) });
-    }
+    });
     return true;
   }
 
-  /** spawn 并挂上输出收集 / 退出 / 超时监听；同步完成，不等待退出。 */
-  private watch(input: HeadlessRunInput, state: { settled: boolean }): void {
+  /** spawn 并挂上输出收集 / 退出 / 超时监听；不等待退出。 */
+  private async watch(input: HeadlessRunInput, state: { settled: boolean }): Promise<void> {
+    const launchEnv =
+      input.env ?? (input.spec.launchEnv ? await input.spec.launchEnv().catch(() => ({})) : {});
     const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     // promptStdin 规格：prompt 走 stdin、命令行只剩 bin+固定参数+sessionId。
     // win32 的 claude 是 .cmd shim（CreateProcess 不认，不经 shell 必 ENOENT），
@@ -134,9 +136,13 @@ export class HeadlessRunner {
     // win32 下 shell+detached 管道输出全丢、只余 exit code）。bin 是带路径的
     // 覆盖值（可能含空格）时不走 shell，按真实 exe 直接 spawn。
     const viaStdin = input.spec.promptStdin === true;
+    const headlessFlags =
+      !input.argsOf && input.spec.headlessFlags
+        ? await input.spec.headlessFlags().catch(() => [])
+        : [];
     const args = input.argsOf
       ? input.argsOf(input.sessionId)
-      : input.spec.args(input.sessionId, viaStdin ? '' : input.prompt);
+      : [...headlessFlags, ...input.spec.args(input.sessionId, viaStdin ? '' : input.prompt)];
     const useShell =
       viaStdin && process.platform === 'win32' && !/[\s"\\/]/.test(input.bin);
     // detached：POSIX 自成进程组（超时可整组强杀）；中继显式 false = 本轮次的
@@ -156,6 +162,7 @@ export class HeadlessRunner {
       env: (() => {
         const env: Record<string, string | undefined> = {
           ...process.env,
+          ...launchEnv,
           WEAVE_HOOK_DISPATCH: '1',
         };
         delete env['CLAUDE_CODE_CHILD_SESSION'];

@@ -102,11 +102,13 @@ export class ResumeRunner {
         sessionId,
         at: new Date().toISOString(),
       });
+      const launchEnv = spec.launchEnv ? await spec.launchEnv().catch(() => ({})) : undefined;
       const started = this.headless.run({
         sessionId,
         cwd: project.path,
         prompt: dispatch.prompt,
         spec,
+        ...(launchEnv ? { env: launchEnv } : {}),
         bin: this.deps.bin ?? spec.resolveBin?.() ?? spec.bin,
         timeoutMs: this.timeoutMs,
         onSettle: (result) => this.settle(dispatch, sessionId, state, result),

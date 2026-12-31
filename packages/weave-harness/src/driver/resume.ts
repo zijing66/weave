@@ -46,6 +46,8 @@ export interface ResumeCommandSpec {
    * `gemini-3.1-pro-preview` 打网关 400）。缺省 = 不加。
    */
   launchFlags?(): Promise<string[]>;
+  /** 无头 `args` 前的现算旗标（同 launchFlags，但用于 headless spawn）。缺省 = 不加。 */
+  headlessFlags?(): Promise<string[]>;
   /**
    * 编排边级提取的无头 fork 参数：从上游会话派生一个**一次性 fork 回合**提炼
    * 信息（`['--resume', sessionId, '--fork-session', '--no-session-persistence',

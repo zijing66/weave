@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexSessionTitleOf } from '../titles.js';
+import { cleanCodexThreadName, codexSessionTitleOf } from '../titles.js';
 
 /**
  * 集成式测法：临时 CODEX_HOME 摆真 session_index.jsonl（append-only 行、
@@ -36,6 +36,19 @@ describe('codexSessionTitleOf（session_index 从尾扫）', () => {
   it('单条条目 → 返回 thread_name', () => {
     writeIndex(['{"id":"01a176ba","thread_name":"codex测试","updated_at":"2026-10-26T00:00:00Z"}']);
     expect(codexSessionTitleOf('01a176ba', home)).toBe('codex测试');
+  });
+
+  it('嵌套 weave 引用的自动线程名剥掉内层引用；剩空回落 null', () => {
+    writeIndex([
+      '{"id":"01a2cc8b","thread_name":"#acedddb7-3be2-4869-8362-8e968cd85ad6「weave功能-1209」 你可以帮我定位…","updated_at":"2026-12-31T14:43:09Z"}',
+    ]);
+    expect(codexSessionTitleOf('01a2cc8b', home)).toBe('你可以帮我定位…');
+    expect(cleanCodexThreadName('正常名字')).toBe('正常名字');
+    expect(cleanCodexThreadName('#acedddb7-3be2-4869-8362-8e968cd85ad6「weave功能-1209」')).toBe('');
+    writeIndex([
+      '{"id":"01a2cc8b","thread_name":"#acedddb7-3be2-4869-8362-8e968cd85ad6「weave功能-1209」","updated_at":"2026-12-31T14:43:09Z"}',
+    ]);
+    expect(codexSessionTitleOf('01a2cc8b', home)).toBeNull();
   });
 
   it('同 id 多行 → 最新条目胜（append 顺序）', () => {

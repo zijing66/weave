@@ -1,4 +1,5 @@
 import { API_BASE, type UploadFile } from '@/lib/api';
+import { cleanRefName } from '@/lib/hook-payload';
 import type { PickTarget } from './FilePicker';
 import { isImageUpload } from './attach';
 import {
@@ -63,24 +64,28 @@ export const buildCmdChip = (name: string, source?: CmdSource, sigil?: CmdSigil)
 };
 
 export const buildSessionChip = (sessionId: string, name: string): HTMLElement => {
+  const clean = cleanRefName(name);
+  const label = clean || sessionId.slice(0, 8);
   const chip = document.createElement('span');
   chip.setAttribute('contenteditable', 'false');
   chip.setAttribute(SESSION_ATTR, sessionId);
-  chip.setAttribute(SESSION_NAME_ATTR, name);
+  chip.setAttribute(SESSION_NAME_ATTR, clean);
   chip.className = SESSION_CHIP_CLASS;
-  chip.textContent = `#${name}`;
-  chip.title = name;
+  chip.textContent = `#${label}`;
+  chip.title = label;
   return chip;
 };
 
 export const buildProjectChip = (projectId: string, name: string): HTMLElement => {
+  const clean = cleanRefName(name);
+  const label = clean || `p${projectId}`;
   const chip = document.createElement('span');
   chip.setAttribute('contenteditable', 'false');
   chip.setAttribute(PROJECT_ATTR, projectId);
-  chip.setAttribute(PROJECT_NAME_ATTR, name);
+  chip.setAttribute(PROJECT_NAME_ATTR, clean);
   chip.className = PROJECT_CHIP_CLASS;
-  chip.textContent = `#${name}`;
-  chip.title = name;
+  chip.textContent = `#${label}`;
+  chip.title = label;
   return chip;
 };
 

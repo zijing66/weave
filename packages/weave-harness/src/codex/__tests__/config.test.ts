@@ -116,56 +116,90 @@ describe('CODEX_CONFIG managedKeys', () => {
 });
 
 describe('CODEX_CONFIG gateway（网关子面）', () => {
-  it('apply：model_providers[weave-gateway] 条目 + model_provider 指针 + model', () => {
+  it('apply：写 model_providers[custom]（cc-switch 同表）+ model_provider=custom + model，清顶层旧路由键', () => {
     const gw = CODEX_CONFIG.gateway!;
     expect(gw.file).toBe('user');
     expect(gw.wireFormats.map((w) => w.id)).toEqual(['responses']);
     const out = gw.apply({
-      view: { model_provider: 'openai', model_providers: { openai: { name: 'o' } } },
+      view: {
+        model_provider: 'openai',
+        model: 'old',
+        model_reasoning_effort: 'high',
+        model_catalog_json: '/old.json',
+        model_providers: { openai: { name: 'o' }, 'weave-gateway': { name: 'legacy' } },
+      },
       baseUrl: 'https://gw',
       authToken: 'tok',
       model: 'gpt-5.5',
       wireFormat: 'responses',
     });
-    expect(out.values.model_providers['weave-gateway']).toEqual({
+    expect(out.values.model_providers['custom']).toEqual({
       name: 'weave gateway',
       base_url: 'https://gw',
       wire_api: 'responses',
       requires_openai_auth: false,
       experimental_bearer_token: 'tok',
     });
-    expect(out.values.model_provider).toBe('weave-gateway');
+    expect(out.values.model_providers['weave-gateway']).toBeUndefined();
+    expect(out.values.model_provider).toBe('custom');
     expect(out.values.model).toBe('gpt-5.5');
+    expect(out.values.model_reasoning_effort).toBeUndefined();
+    expect(out.values.model_catalog_json).toBeUndefined();
     expect(out.values.model_providers.openai).toEqual({ name: 'o' });
   });
 
-  it('configured：条目 + 指针齐给 ok；缺指针 pending', () => {
+  it('configured：指针指向带 base_url 的自定义条目给 ok；缺指针 pending', () => {
     const gw = CODEX_CONFIG.gateway!;
     expect(
-      gw.configured({ model_provider: 'weave-gateway', model_providers: { 'weave-gateway': { base_url: 'u' } } }).state,
+      gw.configured({ model_provider: 'custom', model_providers: { custom: { base_url: 'u' } } }).state,
     ).toBe('ok');
-    const partial = gw.configured({ model_providers: { 'weave-gateway': { base_url: 'u' } } });
+    const partial = gw.configured({ model_providers: { custom: { base_url: 'u' } } });
     expect(partial.state).toBe('pending');
   });
 
   it('wireFormat 恒写 responses（存量 chat 归一）；缺 baseUrl 原样返回', () => {
     const gw = CODEX_CONFIG.gateway!;
     const legacy = gw.apply({ view: {}, baseUrl: 'u', authToken: '', wireFormat: 'chat' });
-    expect(legacy.values.model_providers['weave-gateway'].wire_api).toBe('responses');
+    expect(legacy.values.model_providers['custom'].wire_api).toBe('responses');
     const unchanged = gw.apply({ view: { keep: 1 }, baseUrl: '', authToken: 'k', wireFormat: 'responses' });
     expect(unchanged.values).toEqual({ keep: 1 });
   });
 
-  it('current：存量 wire_api = chat 读回 responses', () => {
+  it('current：读 custom 条目 base_url 与 token', () => {
     const gw = CODEX_CONFIG.gateway!;
     const cur = gw.current({
-      model_provider: 'weave-gateway',
-      model_providers: { 'weave-gateway': { base_url: 'u', wire_api: 'chat', experimental_bearer_token: 't' } },
+      model_provider: 'custom',
+      model_providers: { custom: { base_url: 'u', wire_api: 'responses', experimental_bearer_token: 't' } },
     });
     expect(cur).toEqual({ baseUrl: 'u', authToken: 't', wireFormat: 'responses' });
   });
 
-  it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {    const gw = CODEX_CONFIG.gateway!;
+  it('reset：删 model_provider 与顶层 provider 键，custom 表保留（旧会话分桶），清 legacy 表', () => {
+    const gw = CODEX_CONFIG.gateway!;
+    const out = gw.reset({
+      model_provider: 'custom',
+      model: 'ftm-flash',
+      model_reasoning_effort: 'high',
+      model_providers: {
+        custom: { name: 'weave gateway', base_url: 'u', experimental_bearer_token: 't' },
+        'weave-gateway': { base_url: 'legacy' },
+        openai: { name: 'o' },
+      },
+    });
+    expect(out.values.model_provider).toBeUndefined();
+    expect(out.values.model).toBeUndefined();
+    expect(out.values.model_reasoning_effort).toBeUndefined();
+    expect(out.values.model_providers.custom).toEqual({
+      name: 'weave gateway',
+      base_url: 'u',
+      experimental_bearer_token: 't',
+    });
+    expect(out.values.model_providers['weave-gateway']).toBeUndefined();
+    expect(out.values.model_providers.openai).toEqual({ name: 'o' });
+  });
+
+  it('apply 带 models 清单（单值制）：tier=default 优先、否则首条；model 单值优先', () => {
+    const gw = CODEX_CONFIG.gateway!;
     const byTier = gw.apply({
       view: {},
       baseUrl: 'u',
@@ -194,6 +228,68 @@ describe('CODEX_CONFIG gateway（网关子面）', () => {
       wireFormat: 'responses',
     });
     expect(byModel.values.model).toBe('explicit');
+  });
+});
+
+describe('CODEX_CONFIG 写盘保结构（TOML 行级编辑）', () => {
+  it('新文件从零写 gateway：生成 [model_providers.custom] 节并能读回', async () => {
+    const gw = CODEX_CONFIG.gateway!;
+    const out = gw.apply({ view: {}, baseUrl: 'https://gw', authToken: 'tok', model: 'm1', wireFormat: 'responses' });
+    await CODEX_CONFIG.write('user', userCtx(), out.values);
+    const text = await readFile(userFile(), 'utf-8');
+    expect(text).toContain('[model_providers.custom]');
+    const read = await CODEX_CONFIG.read('user', userCtx());
+    expect(read['model_provider']).toBe('custom');
+    expect(read['model']).toBe('m1');
+    expect((read['model_providers'] as Record<string, Record<string, unknown>>)['custom']!['experimental_bearer_token']).toBe('tok');
+  });
+
+
+  it('gateway 写盘保留注释、mcp_servers、projects、plugins 与其余 provider 表', async () => {
+    await seedUser(
+      [
+        '# user comment',
+        'model = "gpt-5"',
+        'model_provider = "custom"',
+        '',
+        '[model_providers.custom]',
+        '# keep comment',
+        'name = "old"',
+        'base_url = "https://old"',
+        'wire_api = "responses"',
+        'experimental_bearer_token = "old-tok"',
+        '',
+        '[mcp_servers.weave]',
+        'url = "https://127.0.0.1:6420/mcp"',
+        '',
+        '[plugins."a@weave"]',
+        'enabled = true',
+        '',
+        '[projects."d:\\repo"]',
+        'trust_level = "trusted"',
+        '',
+      ].join('\n'),
+    );
+    const current = await CODEX_CONFIG.read('user', userCtx());
+    const out = CODEX_CONFIG.gateway!.apply({
+      view: current,
+      baseUrl: 'https://new-gw',
+      authToken: 'new-tok',
+      model: 'ftm-flash',
+      wireFormat: 'responses',
+    });
+    await CODEX_CONFIG.write('user', userCtx(), out.values);
+    const text = await readFile(userFile(), 'utf-8');
+    expect(text).toContain('# user comment');
+    expect(text).toContain('# keep comment');
+    expect(text).toContain('[mcp_servers.weave]');
+    expect(text).toContain('[plugins."a@weave"]');
+    expect(text).toContain('[projects."d:\\repo"]');
+    const parsed = parse(text) as Record<string, Record<string, Record<string, unknown>>>;
+    expect(parsed.model_provider).toBe('custom');
+    expect(parsed.model).toBe('ftm-flash');
+    expect(parsed.model_providers!.custom!.base_url).toBe('https://new-gw');
+    expect(parsed.model_providers!.custom!.experimental_bearer_token).toBe('new-tok');
   });
 });
 

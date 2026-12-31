@@ -16,6 +16,15 @@ export function refNameOf(s: SessionRow): string {
   return sessionLabel(s.effectiveTitle ?? s.title, s.sessionId);
 }
 
+/** 选择器行展示名：库 title 优先（改名待生效时用户看到的是新名），无 title 才用宿主名（同样清洗嵌套引用）。 */
+export function shuttleSessionLabel(s: {
+  sessionId: string;
+  title: string | null;
+  effectiveTitle?: string | null;
+}): string {
+  return sessionLabel(s.title ?? s.effectiveTitle ?? null, s.sessionId);
+}
+
 export interface ShuttleGroup {
   projectId: number | null;
   name: string;
@@ -86,7 +95,7 @@ export function filterShuttleSessions(
   if (!q) return null;
   return sessions.filter((s) => {
     if (s.projectId != null && hiddenProjectIds.has(s.projectId)) return false;
-    const label = sessionLabel(s.title, s.sessionId).toLowerCase();
+    const label = shuttleSessionLabel(s).toLowerCase();
     return label.includes(q) || s.sessionId.toLowerCase().includes(q);
   });
 }

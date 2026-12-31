@@ -2,8 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
-import os from 'node:os';
-import { agyHome } from './home.js';
+import { agyHome, agySharedConfigDir } from './home.js';
 
 /**
  * agy 网关凭据的 spawn 时注入（进程级 env，等价 cc-switch 的 wrapper 语义，绝不
@@ -36,8 +35,7 @@ const LEGACY_GATEWAY_ENV_KEYS = [
 
 /** 共享配置面（`~/.gemini/config/config.json`，与 hooks/permissions 同目录）。 */
 function sharedConfigFile(homedir?: string): string {
-  const base = homedir ?? process.env.AGY_SHARED_HOME ?? os.homedir();
-  return path.join(base, '.gemini', 'config', 'config.json');
+  return path.join(agySharedConfigDir(homedir), 'config.json');
 }
 
 interface AgyGateway {
@@ -114,16 +112,26 @@ export async function agyLaunchEnv(): Promise<Record<string, string>> {
 }
 
 /**
- * 网关默认模型名（供 launchFlags 拼 `--model`）：config.json gateway.defaultModel
- * → settings.json customModels 首键兜底。兜底必要：cc-switch apply 会整档重写
- * config.json、抹掉非它管的键（2026-12-07 实测 14:43 抹掉 defaultModel），而
- * settings 的 customModels 不被它动——用户配的模型清单就是「网关里有的模型」。
- * agy 内置默认 gemini-3.1-pro-preview 多数网关不认（400），宁传错用户模型也
- * 不传必错的内置默认。
+ * 网关默认模型名（供 launchFlags / headlessFlags 拼 `--model`）：config.json
+ * `models.defaultModelId`（cc-switch 同落点）→ legacy `gateway.defaultModel` →
+ * settings.json `customModels` 首键兜底（旧版 weave 写法）。agy 内置默认
+ * gemini-3.1-pro-preview 多数网关不认（400），宁传错用户模型也不传必错的内置默认。
  */
 export async function agyGatewayModelOf(): Promise<string | null> {
   const gw = await readGatewayFromSharedConfig();
-  if (gw?.enabled && gw.defaultModel) return gw.defaultModel;
+  if (gw?.enabled) {
+    try {
+      const raw = JSON.parse(await readFile(sharedConfigFile(), 'utf-8')) as Record<string, unknown>;
+      const block = raw['models'];
+      if (block && typeof block === 'object' && !Array.isArray(block)) {
+        const def = (block as Record<string, unknown>)['defaultModelId'];
+        if (typeof def === 'string' && def) return def;
+      }
+    } catch {
+      // 坏 JSON = 继续走旧键回落
+    }
+    if (gw.defaultModel) return gw.defaultModel;
+  }
   try {
     const raw = JSON.parse(await readFile(path.join(agyHome(), 'settings.json'), 'utf-8')) as Record<
       string,

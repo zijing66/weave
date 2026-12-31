@@ -165,8 +165,35 @@ export function turnSummaryOf(event: HookEventRow): string | null {
 }
 
 /** 会话短标签（title 回退 sessionId 前 8 位）。 */
+/** 引用表达式 token（会话 uuid / 项目 `#p<id>` / 联邦 `peer:` 前缀）。 */
+const REF_TOKEN =
+  /#(?:peer:[^\s/]+\/)?(?:p\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})「[^「」]*」/gi;
+
+/** 引用名归一：名字里嵌套了 weave 引用表达式（如 Codex 自动把首条含 `#` 引用的
+ *  消息截成线程名）时剥掉内层引用，避免序列化成 `#id「#id「…」…」` 的嵌套写法。 */
+export function cleanRefName(raw: string | null | undefined): string {
+  const base = (raw ?? '').trim();
+  if (!base) return '';
+  let hadRef = false;
+  let out = base;
+  for (let i = 0; i < 4; i += 1) {
+    const next = out.replace(REF_TOKEN, () => {
+      hadRef = true;
+      return ' ';
+    });
+    if (next === out) break;
+    out = next;
+  }
+  if (!hadRef) return base;
+  return out
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/「/g, '『')
+    .replace(/」/g, '』');
+}
+
 export function sessionLabel(title: string | null, sessionId: string): string {
-  return title ?? sessionId.slice(0, 8);
+  return cleanRefName(title) || sessionId.slice(0, 8);
 }
 
 /** HookEventRow 的最近事件时间（升序列表取末条）。 */

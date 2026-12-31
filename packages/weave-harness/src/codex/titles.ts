@@ -16,6 +16,32 @@ import { codexCommandLine } from './plugins.js';
 
 const RPC_TIMEOUT_MS = 10_000;
 
+/** 名字里嵌套的 weave 引用表达式（Codex 自动把含 `#` 引用的首条消息截成线程名）。 */
+const REF_TOKEN =
+  /#(?:peer:[^\s/]+\/)?(?:p\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})「[^「」]*」/gi;
+
+/** 清洗 Codex 线程名：剥掉内嵌引用 token，避免 weave 把自动名当引用名写出嵌套 `「」`。 */
+export function cleanCodexThreadName(raw: string): string {
+  const base = raw.trim();
+  if (!base) return '';
+  let hadRef = false;
+  let out = base;
+  for (let i = 0; i < 4; i += 1) {
+    const next = out.replace(REF_TOKEN, () => {
+      hadRef = true;
+      return ' ';
+    });
+    if (next === out) break;
+    out = next;
+  }
+  if (!hadRef) return base;
+  return out
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/「/g, '『')
+    .replace(/」/g, '』');
+}
+
 /** mtime+size 指纹缓存：hook ingest 每条事件都会查一次，重读只在文件变化后。 */
 const indexCache = new Map<string, { mtimeMs: number; size: number; names: Map<string, string> }>();
 
@@ -38,7 +64,9 @@ function codexIndexNames(home?: string): Map<string, string> | null {
         try {
           const entry = JSON.parse(trimmed) as { id?: unknown; thread_name?: unknown };
           if (typeof entry.id === 'string' && typeof entry.thread_name === 'string') {
-            names.set(entry.id, entry.thread_name);
+            const clean = cleanCodexThreadName(entry.thread_name);
+            if (clean) names.set(entry.id, clean);
+            else names.delete(entry.id);
           }
         } catch {
           // 坏行跳过（append-only 中途截断容忍）
