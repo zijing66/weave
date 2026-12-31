@@ -29,6 +29,7 @@ import {
 } from './conv-model';
 import { ConvRowGate } from './conv-row-gate';
 import { CheckBox, Collapsible, RawTextButton } from './conv-widgets';
+import { HighlightArea } from './conv-highlight';
 
 const EMPTY_PICKED: ReadonlySet<string> = new Set();
 const EMPTY_ROW_PROPS: React.HTMLAttributes<HTMLDivElement> = {};
@@ -217,6 +218,7 @@ function ConvUserBubbleInner({
         </div>
         {/* 随附文件：图出缩略图（点开大图），其余出可下载的文件行。
             已按记号内联回正文的图不重复摆（见上方 inlineSegs）。 */}
+        <HighlightArea>
         {previewAtts.length ? (
           <div className="mb-1 flex flex-wrap items-start gap-1.5">
             {previewAtts.map((a) =>
@@ -343,6 +345,7 @@ function ConvUserBubbleInner({
             )}
           </Collapsible>
         )}
+        </HighlightArea>
         {/* 判死落定（会话进程不在）：说人话，别把英文技术串端上来 */}
         {pipe?.reason === 'offline' ? (
           <p className="mt-1 break-words text-11 text-amber-400">

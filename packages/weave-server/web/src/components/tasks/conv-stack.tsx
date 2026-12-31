@@ -10,6 +10,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { hasVisualizeRef, visualizeSegments, type ConvEntry } from './conv-model';
 import { VizSegments } from './VisualizationFrame';
 import { ConvToolPreview } from './conv-tool-preview';
+import { HighlightArea } from './conv-highlight';
 
 /**
  * 过程输出叠层（扑克牌堆）：两条最终消息之间的连续 narration 段收纳成一叠。
@@ -632,6 +633,7 @@ function NarrationStackInner({
                 </Tooltip>
               )}
             </span>
+            <HighlightArea>
             {active ? (
             // 展开态归整叠：翻页后保持同一展开/收起态
             <Collapsible
@@ -678,6 +680,7 @@ function NarrationStackInner({
                 {seg.diff && <ConvDiff diff={seg.diff} />}
               </>
             )}
+            </HighlightArea>
           </div>
         </div>
       </div>

@@ -30,6 +30,11 @@
     'Courier New', monospace;
 }
 
+::highlight(weave-conv-find) {
+  background-color: #facc15;
+  color: #1c1917;
+}
+
 /* 中文回落链（方案 A = JetBrains IDE 同款：CJK 不进主字体，回落系统字）。
    显式点名平台中文字体而不是让浏览器猜：Windows 走雅黑（与 JetBrains IDE
    默认回落一致），macOS 走苹方，Android 走思源——各家都是为 UI 调过灰度的；

@@ -32,6 +32,7 @@ import type { useConvDialogState } from './use-conv-dialog-state';
 import type { ConvWorktree } from './conv-panel-header';
 import type { StagedFile } from './attach';
 import { ConvFilterBar } from './conv-filter-bar';
+import { ConvSearchHighlightProvider } from './conv-highlight';
 import { ConvThreadView } from './conv-thread-view';
 import { ConvComposer } from './conv-composer';
 import { ConvSelectToolbar } from './conv-select-toolbar';
@@ -285,6 +286,7 @@ export function ConvPanelMain({
         onRequestClose={requestClose}
       />
 
+      <ConvSearchHighlightProvider query={textFilter}>
       <ConvThreadView
         embedded={embedded}
         recap={conv.recap?.text ?? null}
@@ -350,6 +352,7 @@ export function ConvPanelMain({
         projectId={projectId}
         onOpenWidget={onOpenWidget}
       />
+      </ConvSearchHighlightProvider>
 
       {/* 分界拖拽手柄：贴在**对话区的下边线**上（拖动 = 调对话区大小，输入区
           让位/收回）。负边距吃掉 flex gap，常显不添空隙；pointer capture +

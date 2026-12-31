@@ -13,6 +13,7 @@ import { AgentTag, CheckBox, Collapsible, ConvDiff, ModelBadge, RawTextButton, a
 import { VizSegments } from './VisualizationFrame';
 import { ConvInlineWidget } from './conv-widget-pane';
 import { ConvToolPreview } from './conv-tool-preview';
+import { HighlightArea } from './conv-highlight';
 
 /** token 读数的紧凑形（1.2k / 3.4m）：气泡头一行的空间只够短串。 */
 const fmtTokens = (n: number): string =>
@@ -204,6 +205,7 @@ function ConvAssistantBubbleInner({
               </span>
               {/* 宿主报的错不是回答：不排 markdown（原文就是一行技术串），
                   一律红字——系统错误得和正文一眼分得开 */}
+              <HighlightArea>
               {m.failed ? (
                 <p className="flex items-start gap-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-red-300">
                   <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
@@ -262,6 +264,7 @@ function ConvAssistantBubbleInner({
                   )}
                 </>
               )}
+              </HighlightArea>
               {(m.widgets ?? []).map((w) => (
                 <ConvInlineWidget
                   key={w.callId}
