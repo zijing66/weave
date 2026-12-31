@@ -30,6 +30,7 @@ import type { DataBus } from './data-bus.js';
 import type { TerminalTopologyRefresher } from './terminal-topology-refresher.js';
 import { claimSideAnswer } from '../hooks/side-questions.js';
 import { syntheticSessionIds } from '../hooks/synthetic-sessions.js';
+import type { ActivityFactsCache } from '@weavecode/harness';
 import { activitySurfaceFor, memorySinkFor, messagingSurfaceFor } from '../surfaces.js';
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { createMemoryExit } from '../hooks/memory-exit.js';
@@ -91,6 +92,7 @@ export interface DaemonEnginesDeps {
   messageDeliverer: MessageDeliverer;
   questionTracker: QuestionTracker;
   activityTracker: ActivityTracker;
+  activityFactsCache?: ActivityFactsCache;
   sessionArtifacts?: SessionArtifactsService;
   sideQuestions: SideQuestionRepository;
   sideQuestionDeps: SideQuestionDeps;
@@ -306,16 +308,22 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       const projectPath = row.projectId == null ? undefined : projects.getById(row.projectId)?.path;
       try {
         if (surface.sessionCrons) {
-          return (await surface.sessionCrons({ sessionId: row.sessionId, projectPath })).length > 0;
+          return (
+            (await surface.sessionCrons({ sessionId: row.sessionId, projectPath }, deps.activityFactsCache))
+              .length > 0
+          );
         }
-        const face = await surface.sessionActivity({
-          sessionId: row.sessionId,
-          transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),
-          projectPath,
-        });
+        const face = await surface.sessionActivity(
+          {
+            sessionId: row.sessionId,
+            transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),
+            projectPath,
+          },
+          deps.activityFactsCache,
+        );
         return (face?.crons?.length ?? 0) > 0;
       } catch {
-        return false;
+        return true;
       }
     };
     startSessionSweeper({

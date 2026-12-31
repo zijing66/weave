@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLAUDE_ACTIVITY } from '../activity.js';
@@ -297,6 +297,79 @@ describe('CLAUDE_ACTIVITY：jobs 后台会话与 durable crons', () => {
     });
     expect(snap?.crons).toEqual([]);
     expect(snap?.backgroundSessions).toEqual([]);
+  });
+
+  it('sessionCrons：坏 JSON 抛错（清扫器 fail-safe 保留会话），文件缺席回空', async () => {
+    const proj = PROJ();
+    await expect(CLAUDE_ACTIVITY.sessionCrons!({ sessionId: SESS, projectPath: proj })).resolves.toEqual([]);
+    mkdirSync(join(proj, '.claude'), { recursive: true });
+    writeFileSync(join(proj, '.claude', 'scheduled_tasks.json'), '{"tasks": [');
+    await expect(CLAUDE_ACTIVITY.sessionCrons!({ sessionId: SESS, projectPath: proj })).rejects.toThrow();
+  });
+});
+
+describe('CLAUDE_ACTIVITY：子 agent 头事实增量游标', () => {
+  it('首行无 timestamp 取后续首个 timestamp；assistant 在 128KB 之后仍能读出 model', async () => {
+    const subagents = join(dir, 'sess', 'subagents');
+    mkdirSync(subagents, { recursive: true });
+    const transcript = join(subagents, 'agent-far.jsonl');
+    const pad = 'x'.repeat(160 * 1024);
+    const first = JSON.stringify({ type: 'fork-context-ref', payload: pad });
+    const second = JSON.stringify({ type: 'user', timestamp: '2026-11-04T09:00:00.000Z', message: { content: 'hi' } });
+    const third = JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-11-04T09:00:01.000Z',
+      message: { model: 'claude-far-model', content: [], pad },
+    });
+    writeFileSync(transcript, `${first}\n${second}\n${third}\n`);
+
+    const snap = await CLAUDE_ACTIVITY.sessionActivity({
+      sessionId: 'far',
+      transcriptPath: join(dir, 'sess.jsonl'),
+    });
+    expect(snap?.agents[0]).toMatchObject({
+      agentId: 'far',
+      startedAt: '2026-11-04T09:00:00.000Z',
+      model: 'claude-far-model',
+    });
+  });
+
+  it('游标缓存：未变文件不重读；追加后从游标续扫；截断替换后重置', async () => {
+    const subagents = join(dir, 'sess', 'subagents');
+    mkdirSync(subagents, { recursive: true });
+    const transcript = join(subagents, 'agent-cur.jsonl');
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ type: 'user', timestamp: '2026-11-04T09:00:00.000Z' })}\n`,
+    );
+    const cache = new Map<string, unknown>();
+    const port = {
+      get: (k: string) => cache.get(k),
+      set: (k: string, v: unknown) => void cache.set(k, v),
+      delete: (k: string) => void cache.delete(k),
+    };
+    const read = async () =>
+      (await CLAUDE_ACTIVITY.sessionActivity(
+        { sessionId: 'cur', transcriptPath: join(dir, 'sess.jsonl') },
+        port,
+      ))!.agents[0]!;
+    expect((await read()).model).toBeUndefined();
+    const before = cache.size;
+
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({ type: 'assistant', message: { model: 'model-after-append' } })}\n`,
+    );
+    expect((await read()).model).toBe('model-after-append');
+    expect(cache.size).toBe(before);
+
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ type: 'user', timestamp: '2026-11-04T10:00:00.000Z' })}\n`,
+    );
+    const replaced = await read();
+    expect(replaced.startedAt).toBe('2026-11-04T10:00:00.000Z');
+    expect(replaced.model).toBeUndefined();
   });
 });
 

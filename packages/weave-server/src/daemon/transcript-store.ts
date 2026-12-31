@@ -224,12 +224,21 @@ export class TranscriptStoreService {
     if (source.projectorState === null || source.projectorState === undefined) return false;
     try {
       const stat = statSync(transcriptPath);
-      return (
-        source.ingestedOffset === stat.size &&
-        source.fileIdentity === fileIdentityOf(stat) &&
-        source.sourceMtimeMs !== null &&
-        source.sourceMtimeMs === stat.mtimeMs
-      );
+      if (
+        source.ingestedOffset !== stat.size ||
+        source.fileIdentity !== fileIdentityOf(stat) ||
+        (source.sourceMtimeMs !== null && source.sourceMtimeMs !== stat.mtimeMs)
+      ) {
+        return false;
+      }
+      if (source.sourceMtimeMs === null) {
+        try {
+          this.store.updateSourceMtime(sessionId, transcriptPath, stat.mtimeMs);
+        } catch {
+          /* 缓存可重建：补 mtime 失败不拦读 */
+        }
+      }
+      return true;
     } catch {
       return false;
     }

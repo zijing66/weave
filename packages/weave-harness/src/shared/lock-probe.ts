@@ -55,7 +55,7 @@ async function probeBatchHeldLocks(lockNames: readonly string[], dir: string): P
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       resolve(null);
-    }, 5000);
+    }, 10_000);
     child.stdout?.on('data', (d: Buffer) => (out += d.toString()));
     child.on('error', () => {
       clearTimeout(timer);

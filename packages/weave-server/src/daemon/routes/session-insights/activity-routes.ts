@@ -46,11 +46,14 @@ export async function handleSessionActivityRoutes(
       });
       return true;
     }
-    const fileFace = await surface.sessionActivity({
-      sessionId,
-      transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
-      projectPath: project.path,
-    });
+    const fileFace = await surface.sessionActivity(
+      {
+        sessionId,
+        transcriptPath: deps.sessionProbe?.transcriptPathOf(sessionId) ?? null,
+        projectPath: project.path,
+      },
+      deps.activityFactsCache,
+    );
     // 支持范围归面（`surface.kinds`）：不同 harness 报的活动类不一样，不与 claude
     // 对齐——未声明的类不合账不下发（web 据此不摆分组）；声明 shells/messages
     // 的前提是事件面也建了（这两类的账全靠 server frameFacts 喂）。

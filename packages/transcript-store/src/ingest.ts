@@ -217,6 +217,15 @@ export async function ingestTranscriptFile(
     }
 
     if (!rebuilt && existing && stat.size === startOffset) {
+      if (existing.sourceMtimeMs !== stat.mtimeMs) {
+        store.updateSourceMtime(options.scopeId, options.sourceKey, stat.mtimeMs);
+        return {
+          source: store.getSource(options.scopeId, options.sourceKey) ?? existing,
+          result: { events: 0, facts: 0, retired: 0 },
+          rebuilt: false,
+          consumedBytes: 0,
+        };
+      }
       return {
         source: existing,
         result: { events: 0, facts: 0, retired: 0 },

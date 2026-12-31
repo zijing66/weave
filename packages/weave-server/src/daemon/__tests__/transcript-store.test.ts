@@ -1,6 +1,7 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createRuntimeRegistry } from '@weavecode/harness';
 import { openDatabase } from '../../db/db.js';
@@ -339,6 +340,50 @@ describe('TranscriptStoreService', () => {
       ]);
     } finally {
       service.close();
+    }
+  });
+
+  it('treats an unchanged legacy source with null mtime as fresh and backfills mtime', async () => {
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'weave-transcript-mtime-'));
+    dirs.push(workDir);
+    const dbPath = path.join(workDir, 'transcript-store.sqlite');
+    const file = tempTranscript([
+      humanPrompt('p1', '2026-01-01T00:00:00.000Z', 1, 'one'),
+      {
+        type: 'user',
+        uuid: 'u3',
+        timestamp: '2026-01-01T00:00:04.000Z',
+        message: { content: '<command-name>/model</command-name><command-args>sonnet</command-args>' },
+      },
+      {
+        type: 'user',
+        uuid: 'u4',
+        timestamp: '2026-01-01T00:00:05.000Z',
+        message: { content: '<local-command-stdout>done</local-command-stdout>' },
+      },
+    ]);
+    const service = new TranscriptStoreService({
+      harnesses: createRuntimeRegistry(),
+      dbPath,
+      ingestWorker: false,
+    });
+    try {
+      await service.commands('s1', 'claude', file);
+      const raw = new DatabaseSync(dbPath);
+      raw.prepare("update transcript_sources set source_mtime_ms = null where scope_id = 's1'").run();
+      raw.close();
+      expect(await service.commands('s1', 'claude', file, { wait: false })).toEqual([
+        { name: 'model', args: 'sonnet', at: '2026-01-01T00:00:04.000Z', output: 'done' },
+      ]);
+      await service.narration('s1', 'claude', file);
+      const check = new DatabaseSync(dbPath, { readOnly: true });
+      const row = check
+        .prepare("select source_mtime_ms from transcript_sources where scope_id = 's1'")
+        .get() as { source_mtime_ms: number | null };
+      check.close();
+      expect(row.source_mtime_ms).toBe(statSync(file).mtimeMs);
+    } finally {
+      await service.close();
     }
   });
 

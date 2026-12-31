@@ -112,7 +112,8 @@ export class SessionSweeper {
               scheduled.add(row.sessionId);
             }
           } catch {
-            /* 判不动不保护：按现有清理规则处理 */
+            /* 读不动视为未知：保留会话，避免带定时任务的会话被误删 */
+            scheduled.add(row.sessionId);
           }
         }),
       );

@@ -168,6 +168,11 @@ export function getLogsDir(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'logs');
 }
 
+/** 文件面活动/会话探测的事实缓存（可弃、可重建；`<cache>/file-facts.json`）。 */
+export function getFileFactsCachePath(dir?: string): string {
+  return path.join(dataRoots(dir).cache, 'file-facts.json');
+}
+
 /** 转录派生事实库（可重建缓存；`<cache>/transcript-store.sqlite`）。 */
 export function getTranscriptStorePath(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'transcript-store.sqlite');

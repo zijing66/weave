@@ -50,6 +50,9 @@ CREATE INDEX IF NOT EXISTS idx_hook_events_session_type ON hook_events(session_i
 -- 8996 条 PostToolUse 实测 8–11s，1668 条 UPS 2.5s）。把 created_at 放进索引尾后，
 -- 区间扫描与倒序 LIMIT 都免排序，新消息增量只扫游标之后那几条。
 CREATE INDEX IF NOT EXISTS idx_hook_events_session_type_time ON hook_events(session_id, event_type, created_at, id);
+-- 作答回显 / 计划扫描按 toolName 过滤：旧索引要回表读整份 payload 再判前缀（冷盘
+-- 8k 行 PostToolUse 实测 10–22s）；把 payload 前缀纳入覆盖索引，过滤只在索引里做。
+CREATE INDEX IF NOT EXISTS idx_hook_events_tool_head ON hook_events(session_id, event_type, id, created_at, substr(payload, 1, 256));
 -- 全局搜索（GET /search）的聊天记录路：event_type 先收窄到对话类（约占 2%），
 -- 再对 payload 做 json_extract + LIKE——没有这把索引就是 20 万行全表扫。
 CREATE INDEX IF NOT EXISTS idx_hook_events_type ON hook_events(event_type);

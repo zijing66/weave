@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -52,6 +52,30 @@ function tempFile(name: string): string {
 const line = (v: string, at: string): string => `${JSON.stringify({ v, at })}\n`;
 
 describe('ingestTranscriptFile', () => {
+  it('backfills sourceMtimeMs when an unchanged source has null mtime', async () => {
+    const file = tempFile('mtime.jsonl');
+    const store = openTranscriptStore(':memory:');
+    writeFileSync(file, line('a', '2026-01-01T00:00:00.000Z'));
+    await ingestTranscriptFile(store, {
+      scopeId: 's1',
+      sourceKey: 'mtime.jsonl',
+      harness: 'test',
+      filePath: file,
+      factory: () => new TestProjector(),
+    });
+    store.updateSourceMtime('s1', 'mtime.jsonl', 1);
+    const again = await ingestTranscriptFile(store, {
+      scopeId: 's1',
+      sourceKey: 'mtime.jsonl',
+      harness: 'test',
+      filePath: file,
+      factory: () => new TestProjector(),
+    });
+    expect(again.consumedBytes).toBe(0);
+    expect(again.source.sourceMtimeMs).toBe(statSync(file).mtimeMs);
+    store.close();
+  });
+
   it('ingests incrementally and restores projector state', async () => {
     const file = tempFile('a.jsonl');
     const store = openTranscriptStore(':memory:');

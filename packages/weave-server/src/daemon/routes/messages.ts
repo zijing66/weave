@@ -6,7 +6,7 @@ import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
 import { MessageDeliverer, type MessageAttachment, type SessionDeliveryDiagnosis } from '../../hooks/message-deliverer.js';
 import { referencedSessionIds } from '../../hooks/session-refs.js';
-import { combinedLivenessOf } from '../liveness.js';
+import { combinedLivenessOf, refreshCombinedLivenessFor } from '../liveness.js';
 import { captureSurfaces, messagingSurfaces } from '../../surfaces.js';
 import { WEAVE_VERSION } from '../../version.js';
 import { getDataDir } from '../../db/paths.js';
@@ -164,7 +164,6 @@ export async function handleMessageRoutes(
       // 标注（代投仍归宿主模型），但目标没开时宿主 SendMessage 必 unreachable。
       // 拉起失败即拒发（不当没看见）。
       const refs = referencedSessionIds(body.text).filter((id) => id !== sessionId);
-      const liveness = combinedLivenessOf();
       // 判活要用带派生的行（harness / lastEventType / eventCount），单条查询没有
       const lookupIds = [...new Set([sessionId, ...refs])];
       const scopeProjects = scopedProjectIds();
@@ -184,6 +183,14 @@ export async function handleMessageRoutes(
       } else {
         rows = hookSessions.listWithCounts(undefined, lookupIds);
       }
+      const asyncHarnesses = lookupIds
+        .filter((id) => (deps.agentInstances?.liveBySession(id).length ?? 0) === 0)
+        .map((id) => rows.find((r) => r.sessionId === id)?.harness)
+        .filter((h): h is NonNullable<SessionRow['harness']> => !!h);
+      const liveness =
+        deps.ensureOpen && asyncHarnesses.length > 0
+          ? await refreshCombinedLivenessFor(asyncHarnesses)
+          : combinedLivenessOf();
       const isDead = (id: string): boolean => {
         const row = rows.find((r) => r.sessionId === id);
         return !!row && pidAliveOf(row, liveness) === false;

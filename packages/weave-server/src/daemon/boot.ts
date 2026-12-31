@@ -85,13 +85,14 @@ import { resolveStaticDir } from './static.js';
 import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
-import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath } from '../db/paths.js';
+import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath, getFileFactsCachePath } from '../db/paths.js';
 import { dbReadWorkersEnabled, startDbReadWorker } from '../db/read-worker.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
 import { startFederationHeartbeat, type FederationHeartbeat } from './federation-heartbeat.js';
 import { ArchitectureService } from './architecture/service.js';
+import { FileFactsCache } from './file-facts-cache.js';
 import { createBootTree } from './boot-tree.js';
 
 /** 启动装配入口参数（生产 start.ts 与开发 dev-entry.ts 共用同一份装配）。 */
@@ -359,6 +360,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const probeMark = prepare.section('session-probe', '会话探针与旁白监视器');
   // 会话转录探测（中断态）：hook 事件旁路带上转录路径 → 只留内存，按需读尾部。
   const effortModeOf = dbEffortModeResolver(hookEvents);
+  const activityFactsCache = new FileFactsCache(getFileFactsCachePath());
   const sessionProbe = new SessionProbe(
     dbTranscriptPathResolver(hookEvents),
     // 换模型闩只在内存，重启即清零——回读库里这条会话最近一条落定事件补回来。
@@ -367,6 +369,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     (sessionId) => effortModeOf(sessionId).effort,
     (sessionId) => effortModeOf(sessionId).mode,
     (sessionId) => hookSessions.livenessRowOf(sessionId)?.harness ?? null,
+    activityFactsCache,
   );
   // 启动后台预热转录事实（分块让出事件循环）：首屏 GET /sessions 不用逐会话现读尾窗。
   // 旁白增量监视：hook 事件 = 「转录刚被写过」的信号，字节游标增量读、新段广播
@@ -538,6 +541,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     messageDeliverer,
     questionTracker,
     activityTracker,
+    activityFactsCache,
     sessionArtifacts,
     sideQuestions,
     sideQuestionDeps,
@@ -638,6 +642,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     uploads,
     questionTracker,
     activityTracker,
+    activityFactsCache,
     sideQuestionDeps,
     sessionWatches,
     requestShutdown: () => shutdownRef.fn?.(),
@@ -741,6 +746,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
       () => unsubscribeFingerprint(),
       () => fingerprintCache.close(),
       () => void dbReadWorker?.close(),
+      () => activityFactsCache.flush(),
       () => architecture.close(),
     ],
     headlessRunner,

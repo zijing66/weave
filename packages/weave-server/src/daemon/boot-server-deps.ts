@@ -47,6 +47,7 @@ export interface BootServerDepsInput {
   uploads: WeaveServerDeps['uploads'];
   questionTracker: WeaveServerDeps['questionTracker'];
   activityTracker: WeaveServerDeps['activityTracker'];
+  activityFactsCache?: WeaveServerDeps['activityFactsCache'];
   sideQuestionDeps: WeaveServerDeps['sideQuestions'];
   sessionWatches: WeaveServerDeps['sessionWatches'];
   requestShutdown: () => void;
@@ -128,6 +129,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     uploads,
     questionTracker,
     activityTracker,
+    activityFactsCache,
     sideQuestionDeps,
     sessionWatches,
     requestShutdown,
@@ -221,6 +223,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     uploads,
     questionTracker,
     activityTracker,
+    activityFactsCache,
     sessionArtifacts,
     runtimeSupervisor: runtimeSup,
     agentInstances,

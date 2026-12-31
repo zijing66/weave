@@ -94,6 +94,17 @@ export function combinedLivenessOf(): LivenessMap {
   return new LivenessMap([...map], true, unreadable);
 }
 
+/** 指定 harness 的异步存活面立即刷新后再合成（送信前判活用：异步快照可能旧）。 */
+export async function refreshCombinedLivenessFor(harnesses: Iterable<string>): Promise<LivenessMap> {
+  const want = new Set(harnesses);
+  await Promise.all(
+    livenessSurfaces()
+      .filter(({ harness, surface }) => want.has(harness) && !surface.aliveSync)
+      .map(({ surface }) => refreshAsyncCache(surface)),
+  );
+  return combinedLivenessOf();
+}
+
 /**
  * 全 harness 的「同会话活实例清单」合并（只答声明了 instances 探测的面）。
  * 用途 = 双开检测与 open-terminal 防双开闸——同一会话被 Web 终端 PTY 与外部

@@ -1,10 +1,11 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync, type BigIntStats } from 'node:fs';
 import { open as openAsync, stat as statAsync } from 'node:fs/promises';
 import {
   bareModelName,
   effortLevelOf,
   permissionModeOf,
   switchedModelOf,
+  type ActivityFactsCache,
   type EffortFact,
   type ModelSwitchFact,
 } from '@weavecode/harness';
@@ -26,9 +27,14 @@ import { transcriptProbeFor } from '../surfaces.js';
 
 /** 尾读字节数：中断标记落在这一轮末尾（其后最多几条收尾/附属记录），64KB 足够。 */
 const TAIL_BYTES = 64 * 1024;
+const PROBE_CACHE_NS = 'session-probe-v1';
 
 /** 没有可答的事实（未登记路径）。 */
 const NO_FACTS = { model: null, mode: null, effort: null, contextTokens: null } as const;
+
+function probeSigOf(st: BigIntStats): string {
+  return `${st.dev}:${st.ino}:${st.birthtimeNs}:${st.size}:${st.mtimeNs}`;
+}
 
 /** 读文件尾部（读不到 → null，不猜）。 */
 export function readTail(path: string, bytes = TAIL_BYTES): string | null {
@@ -38,8 +44,8 @@ export function readTail(path: string, bytes = TAIL_BYTES): string | null {
     const fd = openSync(path, 'r');
     try {
       const buf = Buffer.alloc(size - start);
-      readSync(fd, buf, 0, buf.length, start);
-      return buf.toString('utf8');
+      const n = readSync(fd, buf, 0, buf.length, start);
+      return buf.subarray(0, n).toString('utf8');
     } finally {
       closeSync(fd);
     }
@@ -52,25 +58,27 @@ export function readTail(path: string, bytes = TAIL_BYTES): string | null {
 async function readTailAsync(
   path: string,
   bytes = TAIL_BYTES,
-): Promise<{ size: number; tail: string | null } | null> {
-  let size: number;
+): Promise<{ sig: string; size: number; tail: string | null } | null> {
+  let st: BigIntStats;
   try {
-    size = (await statAsync(path)).size;
+    st = await statAsync(path, { bigint: true });
   } catch {
     return null;
   }
+  const size = Number(st.size);
+  const sig = probeSigOf(st);
   try {
     const start = Math.max(0, size - bytes);
     const fh = await openAsync(path, 'r');
     try {
       const buf = Buffer.alloc(size - start);
-      await fh.read(buf, 0, buf.length, start);
-      return { size, tail: buf.toString('utf8') };
+      const read = await fh.read(buf, 0, buf.length, start);
+      return { sig, size, tail: buf.subarray(0, read.bytesRead).toString('utf8') };
     } finally {
       await fh.close();
     }
   } catch {
-    return { size, tail: null };
+    return { sig, size, tail: null };
   }
 }
 
@@ -120,6 +128,10 @@ export function dbModelFactResolver(
       beforeId?: number,
       types?: readonly string[],
     ): Array<{ eventType: string; payload: string }>;
+    latestBySessionTypes?(
+      sessionId: string,
+      types: readonly string[],
+    ): { eventType: string; payload: string } | null;
   },
   harnessOf: (sessionId: string) => string | null,
 ): (sessionId: string) => ModelSwitchFact | null {
@@ -127,8 +139,9 @@ export function dbModelFactResolver(
     const harness = harnessOf(sessionId);
     const types = harness && isHarness(harness) ? HARNESS_SESSION_CONTROL[harness].modelFactEvents : [];
     if (types.length === 0) return null;
-    const rows = events.listBySession(sessionId, 1, undefined, types);
-    const latest = rows[rows.length - 1];
+    const latest = events.latestBySessionTypes
+      ? events.latestBySessionTypes(sessionId, types)
+      : events.listBySession(sessionId, 1, undefined, types).at(-1);
     if (!latest) return null;
     try {
       const raw = (JSON.parse(latest.payload) as { raw?: unknown }).raw;
@@ -275,12 +288,14 @@ export class SessionProbe {
     private readonly fallbackMode?: (sessionId: string) => string | null,
     /** 会话归属 harness（转录文法按面取，不写 harness 名分支）。 */
     private readonly harnessOf?: (sessionId: string) => string | null,
+    /** 文件面事实的持久缓存（按文件身份+大小+mtime 命中，重启免重读尾窗）。 */
+    private readonly cache?: ActivityFactsCache,
   ) {}
 
   /** sessionId → 转录路径（内存态；hook 事件每次上报都覆盖刷新）。 */
   private readonly paths = new Map<string, string>();
-  /** 路径 → 上次读到的事实（按文件大小缓存：没长过就不重读）。 */
-  private readonly marks = new Map<string, TailFacts>();
+  /** 路径 → 上次读到的事实（按文件签名缓存：文件没变就不重读）。 */
+  private readonly marks = new Map<string, { sig: string; facts: TailFacts }>();
   /** sessionId → 最后已知的模型/模式/上下文占用（读到就记；见 `latched`）。 */
   private readonly known = new Map<
     string,
@@ -337,6 +352,11 @@ export class SessionProbe {
   }
 
   forget(sessionId: string): void {
+    const path = this.paths.get(sessionId);
+    if (path) {
+      this.marks.delete(path);
+      this.cache?.delete?.(`${PROBE_CACHE_NS}:${path}`);
+    }
     this.paths.delete(sessionId);
     this.known.delete(sessionId);
     this.switched.delete(sessionId);
@@ -524,7 +544,7 @@ export class SessionProbe {
   /** light 列表用的模型读数：只读 warm / 上次快照留下的缓存事实，不读盘不查库。 */
   peekModel(sessionId: string): string | null {
     const path = this.paths.get(sessionId);
-    const fromTranscript = (path ? this.marks.get(path)?.model : null) ?? null;
+    const fromTranscript = (path ? this.marks.get(path)?.facts.model : null) ?? null;
     const switched = this.switched.get(sessionId);
     if (switched && fromTranscript === switched.stale) return switched.model;
     return fromTranscript ?? this.known.get(sessionId)?.model ?? null;
@@ -621,11 +641,34 @@ export class SessionProbe {
   }
 
   private async warmOne(sessionId: string, path: string): Promise<void> {
+    let sig: string | null = null;
+    try {
+      sig = probeSigOf(await statAsync(path, { bigint: true }));
+    } catch {
+      return;
+    }
+    const mem = this.marks.get(path);
+    if (mem?.sig === sig) return;
+    if (this.cachedFacts(path, sig)) return;
     const read = await readTailAsync(path);
     if (!read) return;
-    const hit = this.marks.get(path);
-    if (hit && hit.size === read.size) return;
-    this.marks.set(path, this.factsFromTail(sessionId, read.size, read.tail));
+    if (read.tail === null) return;
+    const facts = this.factsFromTail(sessionId, read.size, read.tail);
+    this.rememberFacts(path, read.sig, facts);
+  }
+
+  private rememberFacts(path: string, sig: string, facts: TailFacts): void {
+    this.marks.set(path, { sig, facts });
+    this.cache?.set(`${PROBE_CACHE_NS}:${path}`, { sig, facts });
+  }
+
+  private cachedFacts(path: string, sig: string): TailFacts | null {
+    const raw = this.cache?.get(`${PROBE_CACHE_NS}:${path}`) as { sig?: unknown; facts?: unknown } | undefined;
+    if (!raw || raw.sig !== sig || !raw.facts || typeof raw.facts !== 'object') return null;
+    const facts = raw.facts as TailFacts;
+    if (typeof facts.size !== 'number') return null;
+    this.marks.set(path, { sig, facts });
+    return facts;
   }
 
   /**
@@ -669,17 +712,20 @@ export class SessionProbe {
   private factsOf(sessionId: string): TailFacts {
     const path = this.pathOf(sessionId);
     if (!path) return emptyFacts(-1);
-    let size: number;
+    let st: BigIntStats;
     try {
-      size = statSync(path).size;
+      st = statSync(path, { bigint: true });
     } catch {
       return emptyFacts(-1);
     }
+    const sig = probeSigOf(st);
     const hit = this.marks.get(path);
-    if (hit && hit.size === size) return hit;
+    if (hit?.sig === sig) return hit.facts;
+    const cached = this.cachedFacts(path, sig);
+    if (cached) return cached;
     const tail = readTail(path);
-    const facts = this.factsFromTail(sessionId, size, tail);
-    this.marks.set(path, facts);
+    const facts = this.factsFromTail(sessionId, Number(st.size), tail);
+    if (tail !== null) this.rememberFacts(path, sig, facts);
     return facts;
   }
 

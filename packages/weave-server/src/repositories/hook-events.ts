@@ -359,7 +359,13 @@ export class HookEventRepository {
       params.push(sinceId);
     }
     const rows = this.db
-      .prepare(`SELECT * FROM hook_events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT ?`)
+      .prepare(
+        `SELECT e.* FROM hook_events e WHERE e.id IN (
+           SELECT h.id FROM hook_events h INDEXED BY idx_hook_events_tool_head
+           WHERE ${conds.join(' AND ')}
+           ORDER BY h.id DESC LIMIT ?
+         ) ORDER BY e.id DESC`,
+      )
       .all(...params, limit);
     return rows.map((row) => toHookEvent(row));
   }
@@ -411,9 +417,11 @@ export class HookEventRepository {
     const dir = opts.order === 'asc' ? 'ASC' : 'DESC';
     const rows = this.db
       .prepare(
-        `SELECT * FROM hook_events INDEXED BY idx_hook_events_session_type_time
-         WHERE ${conds.join(' AND ')}
-         ORDER BY created_at ${dir}, id ${dir} LIMIT ?`,
+        `SELECT e.* FROM hook_events e WHERE e.id IN (
+           SELECT h.id FROM hook_events h INDEXED BY idx_hook_events_tool_head
+           WHERE ${conds.join(' AND ')}
+           ORDER BY h.created_at ${dir}, h.id ${dir} LIMIT ?
+         ) ORDER BY e.created_at ${dir}, e.id ${dir}`,
       )
       .all(...params, Math.max(1, Math.floor(opts.limit))) as Array<Record<string, unknown>>;
     return rows.map((row) => toHookEvent(row));
@@ -465,6 +473,22 @@ export class HookEventRepository {
       .prepare(`SELECT * FROM hook_events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT ?`)
       .all(...params, limit);
     return rows.map((row) => toHookEvent(row)).reverse();
+  }
+
+  /** 多类型各取最新一条再比 id：走 (session_id, event_type, id) 索引，避免 IN 扫整会话事件。 */
+  latestBySessionTypes(sessionId: string, types: readonly string[]): HookEventRow | null {
+    if (types.length === 0) return null;
+    const stmt = this.db.prepare(
+      'SELECT * FROM hook_events WHERE session_id = ? AND event_type = ? ORDER BY id DESC LIMIT 1',
+    );
+    let best: HookEventRow | null = null;
+    for (const type of types) {
+      const row = stmt.get(sessionId, type) as Record<string, unknown> | undefined;
+      if (!row) continue;
+      const event = toHookEvent(row);
+      if (!best || event.id > best.id) best = event;
+    }
+    return best;
   }
 
   /** 某会话时间窗内的工具事件（Pre/PostToolUse，预览工具归属判定用，走时间索引）。 */

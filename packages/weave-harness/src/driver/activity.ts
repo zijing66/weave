@@ -137,6 +137,13 @@ export type ActivityKind =
   | 'workflows'
   | 'messages';
 
+/** 文件面活动解析结果的持久缓存端口（server 提供 cache/ 下落盘实现；harness 只管 key 与解析）。 */
+export interface ActivityFactsCache {
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+  delete?(key: string): void;
+}
+
 export interface ActivitySurface {
   /**
    * 本 harness 声明支持的活动类（面板分组与端点合账按它过滤——**不同 harness
@@ -146,17 +153,23 @@ export interface ActivitySurface {
    */
   kinds: readonly ActivityKind[];
   /** 文件面快照：subagents 目录 + tasks 目录（shell 归 server 账本合入）。 */
-  sessionActivity(req: {
-    sessionId: string;
-    /** 主转录路径（server 的探针答，宿主不自己拼目录）；null = 不知道在哪。 */
-    transcriptPath: string | null;
-    /** 项目根（scheduled_tasks.json 等项目级文件的定位源；server 查库得出，绝不收前端路径）。 */
-    projectPath?: string;
-  }): Promise<
+  sessionActivity(
+    req: {
+      sessionId: string;
+      /** 主转录路径（server 的探针答，宿主不自己拼目录）；null = 不知道在哪。 */
+      transcriptPath: string | null;
+      /** 项目根（scheduled_tasks.json 等项目级文件的定位源；server 查库得出，绝不收前端路径）。 */
+      projectPath?: string;
+    },
+    cache?: ActivityFactsCache,
+  ): Promise<
     Pick<ActivitySnapshot, 'agents' | 'tasks' | 'crons' | 'backgroundSessions' | 'workflows'> | null
   >;
-  /** 轻量定时任务面：只查本会话的 durable cron（供清扫器判保留，不拉全量活动快照）。 */
-  sessionCrons?(req: { sessionId: string; projectPath?: string }): Promise<ActivityCronRow[]>;
+  /** 轻量定时任务面：只查本会话的 durable cron（供清扫器判保留，不拉全量活动快照）。读失败应抛出。 */
+  sessionCrons?(
+    req: { sessionId: string; projectPath?: string },
+    cache?: ActivityFactsCache,
+  ): Promise<ActivityCronRow[]>;
   /**
    * 子 agent 独立转录的 assistant 正文段（增量）：offset = 上次读到的字节位，
    * 返回 nextOffset 供续读。transcriptPath 必须是 subagents/ 下的文件（调用方

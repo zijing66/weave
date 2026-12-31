@@ -1,4 +1,4 @@
-import { existsSync, renameSync, type Stats } from 'node:fs';
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -98,6 +98,51 @@ interface WatcherState {
   watcher: ArchitectureWorkspaceWatcher;
   idleTimer: ReturnType<typeof setTimeout> | null;
   degraded: string | null;
+}
+
+const RECOVERY_STATE_VERSION = 1;
+
+function recoveryStatePath(dbPath: string): string {
+  return `${dbPath}.recovery.json`;
+}
+
+function recoverySigOf(dbPath: string): string | null {
+  try {
+    const parts: string[] = [];
+    for (const suffix of ['', '-wal']) {
+      try {
+        const st = statSync(dbPath + suffix, { bigint: true });
+        parts.push(`${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}`);
+      } catch {
+        parts.push('missing');
+      }
+    }
+    return parts.join('|');
+  } catch {
+    return null;
+  }
+}
+
+function recoveryAlreadyClean(dbPath: string, sig: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(recoveryStatePath(dbPath), 'utf8')) as {
+      version?: unknown;
+      sig?: unknown;
+    };
+    return raw.version === RECOVERY_STATE_VERSION && raw.sig === sig;
+  } catch {
+    return false;
+  }
+}
+
+function markRecoveryClean(dbPath: string): void {
+  const sig = recoverySigOf(dbPath);
+  if (!sig) return;
+  try {
+    writeFileSync(recoveryStatePath(dbPath), JSON.stringify({ version: RECOVERY_STATE_VERSION, sig }), 'utf8');
+  } catch {
+    /* best-effort cache */
+  }
 }
 
 const WATCHER_IDLE_MS = 5 * 60_000;
@@ -1508,12 +1553,18 @@ export class ArchitectureService {
         paths: resolveArchitectureCachePaths(project.path, project.id, settings),
       }))
       .filter(({ paths }) => existsSync(paths.dbPath));
-    const probed: Array<{ project: ProjectRow; interrupted: boolean }> = [];
+    const probed: Array<{ project: ProjectRow; paths: ArchitectureCachePaths; interrupted: boolean }> = [];
     let index = 0;
     for (const { project, paths } of targets) {
+      const sig = recoverySigOf(paths.dbPath);
+      if (sig && recoveryAlreadyClean(paths.dbPath, sig)) {
+        void this.trimWalIfNeeded(paths.dbPath).catch(() => {});
+        continue;
+      }
       try {
-        await this.trimWalIfNeeded(paths.dbPath);
+        void this.trimWalIfNeeded(paths.dbPath).catch(() => {});
         const probe = openArchitectureReadDatabase(paths.dbPath);
+        let interrupted = false;
         try {
           const building = probe.db
             .prepare("SELECT 1 AS hit FROM index_snapshots WHERE status = 'building' LIMIT 1")
@@ -1530,17 +1581,19 @@ export class ArchitectureService {
           } catch {
             /* older cache schema without semantic_review_jobs */
           }
-          probed.push({ project, interrupted: Boolean(building) || runningReview });
+          interrupted = Boolean(building) || runningReview;
         } finally {
           probe.close();
         }
+        probed.push({ project, paths, interrupted });
+        if (!interrupted) markRecoveryClean(paths.dbPath);
       } catch {
-        probed.push({ project, interrupted: false });
+        probed.push({ project, paths, interrupted: false });
       }
       index += 1;
       if (index % 4 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
     }
-    for (const { project, interrupted } of probed) {
+    for (const { project, paths, interrupted } of probed) {
       if (!interrupted) continue;
       try {
         const { entry } = await this.openEntry(project.id, { deferMaintenance: true });
@@ -1550,6 +1603,7 @@ export class ArchitectureService {
         } finally {
           this.scheduleStorageMaintenance(entry);
         }
+        markRecoveryClean(paths.dbPath);
       } catch {
         /* per-project failure must not block boot */
       }

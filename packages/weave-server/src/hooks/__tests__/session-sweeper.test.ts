@@ -236,6 +236,21 @@ describe('SessionSweeper.sweep', () => {
     expect(closePane).not.toHaveBeenCalled();
   });
 
+  it('异步定时任务判据读失败时保留会话（fail-safe，避免误删）', async () => {
+    seed('unreadable-expire', ['SessionStart', 'UserPromptSubmit', 'Stop']);
+    age('unreadable-expire', IDLE_MS + 60_000);
+    const sweeper = new SessionSweeper({
+      sessions,
+      events,
+      dispatches,
+      isScheduledAsync: async () => {
+        throw new Error('scheduled_tasks.json unreadable');
+      },
+    });
+    expect(await sweeper.sweep()).toBe(0);
+    expect(sessions.getBySessionId('unreadable-expire')).toBeDefined();
+  });
+
   it('start() 启动即扫一轮（不等首个 5 分钟间隔——dev 重启周期常短于间隔）', () => {
     seed('a-boot', ['SessionStart', 'Notification']);
     age('a-boot', PROMPTLESS_GRACE_MS + 60_000);

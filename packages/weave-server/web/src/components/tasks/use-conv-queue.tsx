@@ -224,22 +224,47 @@ const send = (): void => {
   };
   // 乐观反显：真正投递要 1–2s（终端击键），没有这一行的话输入框清了、对话里却
   // 什么都没有；服务端那一版回来（refreshMessages 全量替换）就顶掉这条本地行。
-  setMessages((prev) => [
-    ...(prev ?? []),
-    {
-      id: localId,
-      sessionId,
-      text,
-      mode: 'prompt',
-      oneWay: true,
-      channel: 'prompt',
-      status: 'pending',
-      output: null,
-      error: null,
-      at: sentAt,
-      ...(files.length > 0 ? { attachments: files } : {}),
-    },
-  ]);
+  let knownServerIds = new Set<string>();
+  setMessages((prev) => {
+    knownServerIds = new Set(
+      (prev ?? []).filter((m) => !m.id.startsWith('local:')).map((m) => m.id),
+    );
+    return [
+      ...(prev ?? []),
+      {
+        id: localId,
+        sessionId,
+        text,
+        mode: 'prompt',
+        oneWay: true,
+        channel: 'prompt',
+        status: 'pending',
+        output: null,
+        error: null,
+        at: sentAt,
+        ...(files.length > 0 ? { attachments: files } : {}),
+      },
+    ];
+  });
+  const attachmentKey = (ids: readonly string[]): string => [...ids].sort().join(',');
+  const wantAttachments = attachmentKey(files.map((f) => f.id));
+  const matchingServerRow = (
+    rows: readonly SessionMessageRow[],
+  ): SessionMessageRow | null => {
+    const wantAt = Date.parse(sentAt);
+    let best: { row: SessionMessageRow; gap: number } | null = null;
+    for (const r of rows) {
+      if (r.id.startsWith('local:') || knownServerIds.has(r.id)) continue;
+      if (r.text !== text) continue;
+      if (attachmentKey((r.attachments ?? []).map((a) => a.id)) !== wantAttachments) continue;
+      const at = Date.parse(r.at);
+      const gap =
+        Number.isFinite(at) && Number.isFinite(wantAt) ? Math.abs(at - wantAt) : Infinity;
+      if (gap > 10 * 60_000) continue;
+      if (!best || gap < best.gap) best = { row: r, gap };
+    }
+    return best?.row ?? null;
+  };
   const request = async (): Promise<void> => {
     try {
       const res = await api.sendSessionMessage(sessionId, {
@@ -271,6 +296,28 @@ const send = (): void => {
         );
       }
     } catch (e) {
+      const name = (e as { name?: unknown } | null)?.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        // 请求超时/中断只说明客户端没等到回包：服务端可能已经收下并落盘（拉起会话
+        // 或排队投递耗时超过 30s）。先向服务端核对一次；查到即认领该行，不回退输入框。
+        let accepted: SessionMessageRow | null = null;
+        try {
+          accepted = matchingServerRow(await api.listSessionMessages(sessionId));
+        } catch {
+          /* 核对失败按未确认处理 */
+        }
+        if (accepted) {
+          const row = accepted;
+          setMessages((prev) => (prev ?? []).map((m) => (m.id === localId ? row : m)));
+          await refreshMessages();
+          return;
+        }
+        // 尚未看到服务端行 = 请求可能仍在拉起/投递中：保留乐观行等既有 SSE
+        // message.* 帧失效刷新认领，不回退输入框；服务端明确拒绝（HTTP 错误）
+        // 走下面的回退分支。
+        await refreshMessages();
+        return;
+      }
       setMessages((prev) => (prev ?? []).filter((m) => m.id !== localId));
       restore();
       show('error', t('tasks.msgSendFailed', { error: errorText(e) }));

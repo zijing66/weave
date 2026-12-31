@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ArchitectureService } from '../architecture/service.js';
@@ -388,6 +388,9 @@ describe('M4 workspace overlay, compare, merge preview, cleanup', () => {
     const changes = verify.db.prepare('SELECT COUNT(*) AS n FROM workspace_changes WHERE snapshot_id = ?').get(results[0]!.snapshotId) as { n: number };
     expect(Number(changes.n)).toBeGreaterThan(0);
     verify.close();
+    const recoveryState = `${cachePath}.recovery.json`;
+    expect(existsSync(recoveryState)).toBe(true);
+    expect(JSON.parse(readFileSync(recoveryState, 'utf8')) as Record<string, unknown>).toMatchObject({ version: 1 });
   });
 
   it('health metrics expose formulaVersion, evidence and honest N/A metrics', async () => {

@@ -210,6 +210,33 @@ describe('SessionProbe', () => {
     expect(probe.currentMode('s1')).toBe('plan');
   });
 
+  it('尾事实缓存跨实例命中，同尺寸但 mtime 变化会失效，forget 清掉缓存', () => {
+    const store = new Map<string, { at: number; v: unknown }>();
+    const cache = {
+      get: (k: string) => store.get(k)?.v,
+      set: (k: string, v: unknown) => void store.set(k, { at: Date.now(), v }),
+      delete: (k: string) => void store.delete(k),
+    };
+    const file = tmpFile();
+    const line = (model: string) =>
+      `${JSON.stringify({ type: 'assistant', message: { model } })}\n`;
+    writeFileSync(file, line('opus'));
+    const first = new SessionProbe(undefined, undefined, undefined, undefined, () => 'claude', cache);
+    first.noteTranscript('s1', file);
+    expect(first.currentModel('s1')).toBe('opus');
+    expect(store.size).toBe(1);
+
+    // 同尺寸改写：mtimeNs 变 → 重新读尾（不能因 size 相同复用旧 model）
+    writeFileSync(file, line('ftm!'));
+    const second = new SessionProbe(undefined, undefined, undefined, undefined, () => 'claude', cache);
+    second.noteTranscript('s1', file);
+    expect(second.currentModel('s1')).toBe('ftm!');
+
+    const key = [...store.keys()][0]!;
+    second.forget('s1');
+    expect(store.has(key)).toBe(false);
+  });
+
   it('执行模式事件优先：切完还没写转录条目也答得出新值；没事件才回落转录', () => {
     const probe = claudeProbe();
     const file = tmpFile();
@@ -497,6 +524,19 @@ describe('dbModelFactResolver', () => {
     expect(dbModelFactResolver(events, () => 'codex')('s1')).toBeNull();
     expect(dbModelFactResolver(events, () => 'nope')('s1')).toBeNull();
     expect(queried).toBe(false);
+  });
+
+  it('存在按类型取最新的查询口时优先使用（避免 IN 扫整会话事件）', () => {
+    let listed = false;
+    const resolve = dbModelFactResolver(
+      {
+        listBySession: () => { listed = true; return []; },
+        latestBySessionTypes: () => row('PostModelSwitch', { from_model: 'ftm', to_model: 'deepseek-flash' }),
+      },
+      () => 'claude',
+    );
+    expect(resolve('s1')).toEqual({ from: 'ftm', to: 'deepseek-flash' });
+    expect(listed).toBe(false);
   });
 });
 

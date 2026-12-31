@@ -1,5 +1,5 @@
 import type { Harness } from '@weavecode/core';
-import type { EventSource, HarnessRegistry, PluginSurface } from '@weavecode/harness';
+import type { ActivityFactsCache, EventSource, HarnessRegistry, PluginSurface } from '@weavecode/harness';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { HookEventRepository } from '../repositories/hook-events.js';
 import type { DbReadWorker } from '../db/read-worker.js';
@@ -161,6 +161,8 @@ export interface WeaveServerDeps {
   questionTracker?: QuestionTracker;
   /** 会话输出产物索引（转录派生文档产物列表/详情/预览）；/sessions/:id/artifacts 依赖它。 */
   sessionArtifacts?: import('./session-artifacts.js').SessionArtifactsService;
+  /** 文件面活动/会话探测事实缓存（cache/ 可弃档）。 */
+  activityFactsCache?: ActivityFactsCache;
   /** 会话活动账（子 agent/后台 shell/任务清单/crons/workflows/messages 的事件面）；/sessions/:id/activity 合账依赖它。 */
   activityTracker?: Pick<
     ActivityTracker,

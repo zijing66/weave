@@ -295,6 +295,15 @@ export class TranscriptStore {
     };
   }
 
+  updateSourceMtime(scopeId: string, sourceKey: string, sourceMtimeMs: number): void {
+    this.db
+      .prepare(
+        `UPDATE transcript_sources SET source_mtime_ms = ?, updated_at = ?
+         WHERE scope_id = ? AND source_key = ?`,
+      )
+      .run(sourceMtimeMs, new Date().toISOString(), scopeId, sourceKey);
+  }
+
   getSnapshot(scopeId: string): SnapshotToken {
     const row = this.db
       .prepare(

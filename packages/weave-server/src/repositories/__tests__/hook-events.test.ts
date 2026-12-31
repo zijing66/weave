@@ -441,3 +441,21 @@ describe('prompt_hash（开轮事件正文剔除宿主生成文本后的 hash，
     }
   });
 });
+
+describe('latestBySessionTypes', () => {
+  it('多类型各取最新一条再取 id 最大者（同会话跨类型顺序不乱）', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      repo.insert({ projectId: p1!, source: 'claude', eventType: 'SessionStart', sessionId: 's1', payload: '{"n":1}' });
+      repo.insert({ projectId: p1!, source: 'claude', eventType: 'PostModelSwitch', sessionId: 's1', payload: '{"n":2}' });
+      repo.insert({ projectId: p1!, source: 'claude', eventType: 'SessionStart', sessionId: 's1', payload: '{"n":3}' });
+      repo.insert({ projectId: p1!, source: 'claude', eventType: 'Stop', sessionId: 's1', payload: '{"n":4}' });
+      expect(repo.latestBySessionTypes('s1', ['PostModelSwitch', 'SessionStart'])?.payload).toBe('{"n":3}');
+      expect(repo.latestBySessionTypes('s1', [])).toBeNull();
+    } finally {
+      d.close();
+    }
+  });
+});
