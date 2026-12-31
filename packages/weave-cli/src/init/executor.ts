@@ -151,6 +151,9 @@ export async function executeInit(
     const weaveDir = path.join(targetDir, '.weave');
     await ensureDir(weaveDir);
     created.directories.push(weaveDir);
+    const tmpDir = path.join(weaveDir, 'tmp');
+    await ensureDir(tmpDir);
+    created.directories.push(tmpDir);
 
     const runtimeConfig = {
       initVersion: WEAVE_VERSION,

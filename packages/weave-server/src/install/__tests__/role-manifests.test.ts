@@ -38,6 +38,12 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(COORDINATOR_PERSONA).not.toContain('用户要你把内容转达给那个会话');
   });
 
+  it('COORDINATOR_PERSONA：临时脚本落 projects/<项目>/.tmp/，通用脚本落 scripts/ 并优先调已有脚本', () => {
+    expect(COORDINATOR_PERSONA).toContain('projects/<项目>/.tmp/');
+    expect(COORDINATOR_PERSONA).toContain('projects/<项目>/scripts/');
+    expect(COORDINATOR_PERSONA).toContain('不另写临时脚本');
+  });
+
   it('协调者流水账按项目追加 projects/<项目>/ledger.jsonl，纪要仍用 Markdown', () => {
     expect(COORDINATOR_PERSONA).toContain('projects/<项目>/ledger.jsonl');
     expect(COORDINATOR_PERSONA).toContain('每个项目一份');

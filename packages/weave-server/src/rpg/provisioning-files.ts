@@ -124,6 +124,8 @@ export const LOCAL_ONLY_IGNORES = [
   '__pycache__/',
   '*.pyc',
   '.playwright-cli/',
+  '.weave/tmp/',
+  'projects/*/.tmp/',
 ] as const;
 
 const CAPTURE_COMPONENTS: InitComponents = {

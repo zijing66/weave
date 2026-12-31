@@ -286,6 +286,7 @@ describe('CLAUDE_ACTIVITY：jobs 后台会话与 durable crons', () => {
     expect(snap?.crons).toEqual([
       { id: 'mine', schedule: '37 9 30 11 *', prompt: 'my job', recurring: false, source: 'durable' },
     ]);
+    expect(await CLAUDE_ACTIVITY.sessionCrons!({ sessionId: SESS, projectPath: proj })).toEqual(snap?.crons);
   });
 
   it('文件缺席/无 projectPath → crons 空数组、backgroundSessions 空数组（静默回空）', async () => {

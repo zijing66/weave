@@ -77,6 +77,19 @@ describe('generateClaudeMd', () => {
     setLocale('en');
   });
 
+  it('临时脚本规则写进托管块（每条模板都有）：临时落 .weave/tmp/、通用脚本入仓、优先调已有脚本', () => {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      setLocale(locale);
+      for (const t of ['minimal', 'standard', 'full'] as const) {
+        const md = generateClaudeMd({ template: t, projectName: 'p' });
+        expect(md).toContain(locale === 'zh-CN' ? '## 临时脚本' : '## Temporary Scripts');
+        expect(md).toContain('.weave/tmp/');
+        expect(md).toContain('`scripts/`');
+      }
+    }
+    setLocale('en');
+  });
+
   it('is deterministic for the same inputs', () => {
     const a = generateClaudeMd({ template: 'full', projectName: 'p' });
     const b = generateClaudeMd({ template: 'full', projectName: 'p' });

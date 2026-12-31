@@ -654,10 +654,12 @@ describe('scaffoldCoordinator', () => {
           '__pycache__/',
           '*.pyc',
           '.playwright-cli/',
+          '.weave/tmp/',
+          'projects/*/.tmp/',
         ]),
       );
       await scaffoldCoordinator({ projects, roles }, root);
-      expect(readFileSync(path.join(root, '.gitignore'), 'utf-8').match(/\S+/g)).toHaveLength(7);
+      expect(readFileSync(path.join(root, '.gitignore'), 'utf-8').match(/\S+/g)).toHaveLength(9);
       db.close();
     } finally {
       rmSync(root, { recursive: true, force: true });

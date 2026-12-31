@@ -99,20 +99,24 @@ export class SessionSweeper {
 
   private async sweepRowsAsync(rows: SessionRow[]): Promise<number> {
     const scheduled = new Set<string>();
-    await Promise.all(
-      rows.map(async (row) => {
-        try {
-          if (
-            this.deps.isScheduled?.(row.sessionId) === true ||
-            (await this.deps.isScheduledAsync?.(row))
-          ) {
-            scheduled.add(row.sessionId);
+    const batchSize = 20;
+    for (let start = 0; start < rows.length; start += batchSize) {
+      await Promise.all(
+        rows.slice(start, start + batchSize).map(async (row) => {
+          try {
+            if (
+              this.deps.isScheduled?.(row.sessionId) === true ||
+              (await this.deps.isScheduledAsync?.(row))
+            ) {
+              scheduled.add(row.sessionId);
+            }
+          } catch {
+            /* 判不动不保护：按现有清理规则处理 */
           }
-        } catch {
-          /* 判不动不保护：按现有清理规则处理 */
-        }
-      }),
-    );
+        }),
+      );
+      if (start + batchSize < rows.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     return this.sweepRows(rows, scheduled);
   }
 

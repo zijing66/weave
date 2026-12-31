@@ -305,6 +305,9 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       if (!surface?.kinds.includes('crons')) return false;
       const projectPath = row.projectId == null ? undefined : projects.getById(row.projectId)?.path;
       try {
+        if (surface.sessionCrons) {
+          return (await surface.sessionCrons({ sessionId: row.sessionId, projectPath })).length > 0;
+        }
         const face = await surface.sessionActivity({
           sessionId: row.sessionId,
           transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),

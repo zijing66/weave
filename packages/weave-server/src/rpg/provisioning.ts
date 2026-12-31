@@ -76,6 +76,15 @@ export type ProvisionRoleResult =
 
 const ROLE_NAME_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
+const ROLE_SCRIPT_RULES = `
+
+## 临时脚本
+
+- 通用脚本（可复用、可参数化）按项目既有脚本目录约定落盘并随仓提交，没有既有目录时再新建（如 \`scripts/\`）；优先沉淀通用脚本，不现写一次性脚本
+- 临时脚本（一次性探查、临时修改、验证）落 \`.weave/tmp/\` 下（已被 weave 排除，不进版本管理、不污染 \`git status\`），用后即弃
+- 已有仓库脚本或 CLI 能做的一律直接调用，不另写脚本
+`;
+
 /**
  * 建角色（项目 + 登记 + RPG 行）。同名已注册项目 = 复用（`reused:true`）——
  * 「复用角色 = 已注册项目直接入队（不重建）」；该路径不写人设（仓库是用户的）。
@@ -129,7 +138,7 @@ export async function provisionRole(
   // 角色属性是文件层的：人设进仓库（agent 启动自己读），默认装备清单落声明文件
   // （修炼/换装动词消费；这里只声明，安装动作仍走既有安装 API）。
   if (input.persona) {
-    await writeFile(path.join(dir, coordinatorInstructionFile(dir)), input.persona + '\n', 'utf-8');
+    await writeFile(path.join(dir, coordinatorInstructionFile(dir)), input.persona + ROLE_SCRIPT_RULES + '\n', 'utf-8');
   }
   // 内置 MCP 角色仓子集：会话/项目/事件/通知发送面即可，编排/启动条目/进程注入
   // 归对应项目自己的会话与 superagent。项目 token 先生成再写档：weave-notify 的

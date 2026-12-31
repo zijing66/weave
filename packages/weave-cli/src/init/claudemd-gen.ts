@@ -50,6 +50,7 @@ export function generateClaudeMdSection(input: ClaudeMdGeneratorInput): string {
   let content = `${WEAVE_BLOCK_START}\n`;
   content += t('claudemd.rules');
   content += t('claudemd.outputs');
+  content += t('claudemd.scripts');
 
   if (template === 'standard' || template === 'full') {
     content += t('claudemd.files');

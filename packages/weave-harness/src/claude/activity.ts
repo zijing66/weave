@@ -161,7 +161,15 @@ function firstAssistantModelOf(file: string): string | null {
 /** 首行 timestamp = 子 agent 出生时刻（转录 append-only，第一行最早）。 */
 function firstTimestampOf(path: string): string | null {
   try {
-    const head = readFileSync(path, 'utf8');
+    const fd = openSync(path, 'r');
+    let head: string;
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      const n = readSync(fd, buf, 0, buf.length, 0);
+      head = buf.subarray(0, n).toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
     const nl = head.indexOf('\n');
     const line = nl >= 0 ? head.slice(0, nl) : head;
     const entry = JSON.parse(line) as Record<string, unknown>;
@@ -503,6 +511,10 @@ export const CLAUDE_ACTIVITY: ActivitySurface = {
       backgroundSessions: readBackgroundSessions(projectPath ?? '', sessionId),
       workflows: dir ? readWorkflowPhases(dir) : [],
     };
+  },
+
+  async sessionCrons({ sessionId, projectPath }) {
+    return readDurableCrons(projectPath ?? '', sessionId);
   },
 
   async agentTranscript({ transcriptPath, offset }) {

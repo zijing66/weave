@@ -155,6 +155,8 @@ export interface ActivitySurface {
   }): Promise<
     Pick<ActivitySnapshot, 'agents' | 'tasks' | 'crons' | 'backgroundSessions' | 'workflows'> | null
   >;
+  /** 轻量定时任务面：只查本会话的 durable cron（供清扫器判保留，不拉全量活动快照）。 */
+  sessionCrons?(req: { sessionId: string; projectPath?: string }): Promise<ActivityCronRow[]>;
   /**
    * 子 agent 独立转录的 assistant 正文段（增量）：offset = 上次读到的字节位，
    * 返回 nextOffset 供续读。transcriptPath 必须是 subagents/ 下的文件（调用方
