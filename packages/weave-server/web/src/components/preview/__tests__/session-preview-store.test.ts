@@ -8,7 +8,7 @@ const candidate = (partial: Partial<PreviewCandidate> & { key: string; kind: Pre
 });
 
 describe('pickSessionPreviewCandidate', () => {
-  it('优先可用目标：CDP > 会话窗口/web > 桌面兜底', () => {
+  it('优先可用目标：CDP > 会话窗口/web；不桌面兜底', () => {
     expect(
       pickSessionPreviewCandidate([
         candidate({ key: 'desktop:1', kind: 'desktop' }),
@@ -30,7 +30,7 @@ describe('pickSessionPreviewCandidate', () => {
         candidate({ key: 'pid:2:3', kind: 'pid' }),
       ])?.key,
     ).toBe('cdp:9333');
-    expect(pickSessionPreviewCandidate([candidate({ key: 'desktop:1', kind: 'desktop' })])?.key).toBe('desktop:1');
+    expect(pickSessionPreviewCandidate([candidate({ key: 'desktop:1', kind: 'desktop' })])).toBeNull();
   });
 
   it('多个可用 CDP 浏览器取最新启动的，旧画面不顶掉新画面', () => {

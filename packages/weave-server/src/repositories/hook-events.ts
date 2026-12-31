@@ -467,6 +467,16 @@ export class HookEventRepository {
     return rows.map((row) => toHookEvent(row)).reverse();
   }
 
+  /** 某会话时间窗内的工具事件（Pre/PostToolUse，预览工具归属判定用，走时间索引）。 */
+  listToolEventsBetween(sessionId: string, fromIso: string, toIso: string, limit = 50): HookEventRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM hook_events WHERE session_id = ? AND event_type IN ('PreToolUse', 'PostToolUse') AND created_at BETWEEN ? AND ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(sessionId, fromIso, toIso, limit);
+    return rows.map((row) => toHookEvent(row));
+  }
+
   /**
    * 对话类事件按统一游标读（开轮/闭轮/压缩收尾，条件与 web conversationOf 同口径）。
    * 按事件类型逐类走 (session_id, event_type, id) 索引取行再合并排序：单条 OR

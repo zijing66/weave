@@ -49,10 +49,11 @@ export function toolResultTextOf(input: ToolPreviewInput): string | null {
   return null;
 }
 
-export function previewOpenHint(toolName: string, skill?: string, command?: string): boolean {
+export function previewOpenHint(toolName: string, skill?: string, command?: string, result?: string): boolean {
   if (/computer|cua_repl/i.test(toolName) || toolName.startsWith('mcp__playwright__')) return true;
   if (skill && /playwright/i.test(skill)) return true;
   if (command && /(^|[^.\w-])playwright-cli(?=\s|$)/.test(command)) return true;
+  if (result && /(^|[^.\w-])playwright-cli(?=\s|$)|--remote-debugging-port=\d+/.test(result)) return true;
   return false;
 }
 
@@ -79,8 +80,8 @@ export function genericToolPreview(input: ToolPreviewInput): ToolPreview | null 
   const name = input.toolName;
   if (!name) return null;
   const preview: ToolPreview = { name, summary: name };
-  if (previewOpenHint(name)) preview.opensPreview = true;
   const result = toolResultTextOf(input);
+  if (previewOpenHint(name, undefined, undefined, result ?? undefined)) preview.opensPreview = true;
   if (typeof input.toolInput === 'string' && input.toolInput.trim()) {
     const primary = clipPreviewText(input.toolInput, 240);
     preview.primary = primary;

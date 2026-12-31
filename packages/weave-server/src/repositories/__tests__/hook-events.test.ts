@@ -169,6 +169,26 @@ describe('searchConversationTexts（全局搜索的聊天记录路）', () => {
   });
 });
 
+describe('listToolEventsBetween（会话预览工具归属时间窗）', () => {
+  it('只取时间窗内的工具事件，不含其他事件类型', () => {
+    const d = db();
+    try {
+      const repo = new HookEventRepository(d);
+      const [p1] = projectIds(d, ['/p1']);
+      const ins = (eventType: string, createdAt: string) =>
+        repo.insert({ projectId: p1!, source: 'claude', eventType, sessionId: 's1', payload: '{}', createdAt });
+      const a = ins('PreToolUse', '2026-01-01T00:00:01.000Z');
+      const b = ins('PostToolUse', '2026-01-01T00:00:02.000Z');
+      ins('Stop', '2026-01-01T00:00:02.000Z');
+      ins('PostToolUse', '2026-01-01T00:00:09.000Z');
+      const rows = repo.listToolEventsBetween('s1', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:05.000Z');
+      expect(rows.map((r) => r.id).sort()).toEqual([a, b]);
+    } finally {
+      d.close();
+    }
+  });
+});
+
 describe('listByToolsInTime（作答回显按 created_at 索引范围扫）', () => {
   it('同刻游标按 id 精确分界，且查询走 session_type_time 索引不建临时排序', () => {
     const d = db();

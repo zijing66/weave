@@ -33,7 +33,7 @@ export const CODEX_TOOL_PREVIEW: ToolPreviewSurface = {
       if (fields.length > 0) preview.fields = fields;
       const result = toolResultTextOf(event);
       if (result) preview.result = result;
-      if (previewOpenHint('Bash', undefined, command ?? undefined)) preview.opensPreview = true;
+      if (previewOpenHint('Bash', undefined, command ?? undefined, result ?? undefined)) preview.opensPreview = true;
       return preview;
     }
     if (name === 'apply_patch') {

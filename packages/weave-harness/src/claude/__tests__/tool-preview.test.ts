@@ -131,6 +131,25 @@ describe('CLAUDE_TOOL_PREVIEW — 按工具类型抽取抽象展示模型', () =
     ).toBe(true);
   });
 
+  it('Bash 输出里认出 playwright-cli 也触发预览（脚本封装调用）', () => {
+    expect(
+      preview({
+        eventType: 'PostToolUse',
+        toolName: 'Bash',
+        toolInput: { command: 'node scripts/env-check.mjs' },
+        toolResponse: { stdout: '[1/5] playwright-cli 版本: 0.1.23\n' },
+      }).opensPreview,
+    ).toBe(true);
+    expect(
+      preview({
+        eventType: 'PostToolUse',
+        toolName: 'Bash',
+        toolInput: { command: 'node scripts/other.mjs' },
+        toolResponse: { stdout: 'all good' },
+      }).opensPreview,
+    ).toBeUndefined();
+  });
+
   it('Edit / Write 产出 diff 对；PostToolUseFailure 的 result 取错误文本', () => {
     expect(
       preview({

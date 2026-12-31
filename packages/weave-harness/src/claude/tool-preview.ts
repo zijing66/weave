@@ -219,6 +219,7 @@ export const CLAUDE_TOOL_PREVIEW: ToolPreviewSurface = {
         name,
         name === 'Skill' ? preview.primary : undefined,
         name === 'Bash' ? preview.body : undefined,
+        result ?? undefined,
       )
     ) {
       preview.opensPreview = true;

@@ -7,6 +7,8 @@ import { promisify } from 'node:util';
 import type { WeaveServerDeps } from '../../daemon/server.js';
 import { RUNTIME_INSTANCE_ENV } from '@weavecode/core';
 import { combinedInstancesOf } from '../../daemon/liveness.js';
+import { toolPreviewFor } from '../../daemon/tool-previews.js';
+import type { NormalizedHookPayload } from '../../hooks/types.js';
 import { findBrowser } from './capabilities.js';
 import { sidecarBinaryPath } from './binary.js';
 
@@ -15,9 +17,40 @@ import { sidecarBinaryPath } from './binary.js';
  * 选择器打开期间由 PreviewTargetsRefresher 反复现扫（进程表 + 端口表各一次），关掉即停。
  */
 
-export type ScreenDiscoverDeps = Pick<WeaveServerDeps, 'projects' | 'agentInstances' | 'hookSessions'> & {
+export type ScreenDiscoverDeps = Pick<
+  WeaveServerDeps,
+  'projects' | 'agentInstances' | 'hookSessions' | 'hookEvents'
+> & {
   messageDeliverer?: { paneEnvOf(sessionId: string): Record<string, string> | undefined };
 };
+
+/** 脱离进程树的 CDP 浏览器归属窗口：预览类工具调用时刻前后多久内启动归该会话。 */
+const PREVIEW_CLAIM_LOOKBACK_MS = 2 * 60_000;
+const PREVIEW_CLAIM_LOOKAHEAD_MS = 60_000;
+const PREVIEW_SINCE_CLAIM_MS = 10 * 60_000;
+
+/** 浏览器进程启动时刻附近，该会话有没有预览类工具调用（含结果文本认出 playwright）。 */
+function claimedByPreviewTool(
+  deps: ScreenDiscoverDeps,
+  sessionId: string,
+  startedAt: number | undefined,
+): boolean {
+  if (startedAt === undefined || !deps.hookEvents) return false;
+  const rows = deps.hookEvents.listToolEventsBetween(
+    sessionId,
+    new Date(startedAt - PREVIEW_CLAIM_LOOKBACK_MS).toISOString(),
+    new Date(startedAt + PREVIEW_CLAIM_LOOKAHEAD_MS).toISOString(),
+  );
+  for (const row of rows) {
+    try {
+      const payload = JSON.parse(row.payload) as NormalizedHookPayload;
+      if (toolPreviewFor(row.source, payload)?.opensPreview === true) return true;
+    } catch {
+      // 坏载荷跳过
+    }
+  }
+  return false;
+}
 
 const run = promisify(execFile);
 
@@ -379,7 +412,7 @@ export interface PreviewTargetScope {
 
 /** 发现可预览的目标（CDP 优先，其次窗口，最后 web 端口）。不给 scope = 全机：
  *  CDP 浏览器全机扫（含 weave 之外起的），窗口全机列（外部窗口标 origin=external），端口仍只认进程树。
- *  sessionId = 只返回该会话进程树内的目标（桌面显示器排最后当 computer-use 兜底）；
+ *  sessionId = 只返回该会话进程树内/认领的目标（不桌面兜底）；
  *  带 since 时额外认领 since 之后启动的脱离进程树 CDP。 */
 export async function discoverPreviewTargets(
   deps: ScreenDiscoverDeps,
@@ -403,20 +436,25 @@ export async function discoverPreviewTargets(
 
   const out: PreviewCandidate[] = [];
   const cdpPids = new Set<number>();
-  const cdpScan = hostWide || sessionSince !== undefined ? rows.map((r) => r.pid) : [...tree];
+  const cdpScan = hostWide || sessionScoped ? rows.map((r) => r.pid) : [...tree];
   for (const pid of cdpScan) {
     const command = byPid.get(pid)?.command ?? '';
     if (!/--remote-debugging-port=/.test(command) || /weave-screen-/.test(command)) continue;
     const startedAt = byPid.get(pid)?.startedAt;
-    const claimedBySince =
-      sessionSince !== undefined && startedAt !== undefined && startedAt >= sessionSince - 2_000;
-    if (sessionScoped && !tree.has(pid) && !claimedBySince) continue;
+    if (sessionScoped && !tree.has(pid)) {
+      const bySince =
+        sessionSince !== undefined &&
+        startedAt !== undefined &&
+        startedAt >= sessionSince - 2_000 &&
+        startedAt <= sessionSince + PREVIEW_SINCE_CLAIM_MS;
+      if (!claimedByPreviewTool(deps, scope!.sessionId!, startedAt) && !bySince) continue;
+    }
     const port = await cdpPortOf(command);
     if (!port || out.some((c) => c.port === port)) continue;
     const probe = await cdpProbe(port);
     if (probe.reachable && !probe.label) continue;
     cdpPids.add(pid);
-    const origin = tree.has(pid) || claimedBySince ? 'weave' : 'external';
+    const origin = sessionScoped || tree.has(pid) ? 'weave' : 'external';
     if (!probe.reachable) {
       out.push({
         kind: 'cdp',
@@ -442,7 +480,7 @@ export async function discoverPreviewTargets(
     });
   }
 
-  if (desktopReady()) {
+  if (!sessionScoped && desktopReady()) {
     const displays = [...sidecar.displays].sort((a, b) => Number(b.primary === true) - Number(a.primary === true));
     if (displays.length > 0) {
       for (const d of displays) {
@@ -499,9 +537,6 @@ export async function discoverPreviewTargets(
       const url = `http://127.0.0.1:${hit.port}/`;
       out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url, origin: 'weave' });
     }
-  }
-  if (sessionScoped) {
-    out.sort((a, b) => Number(a.kind === 'desktop') - Number(b.kind === 'desktop'));
   }
   return out;
 }

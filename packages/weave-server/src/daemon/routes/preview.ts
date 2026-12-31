@@ -17,7 +17,7 @@ const PREVIEW_TOOL_LOOKBACK_MS = 10 * 60_000;
 
 /** 页面刷新后前端内存里的 previewSince 丢了：从最近预览类工具事件推出同一段窗口的起点。 */
 function derivedPreviewSince(deps: WeaveServerDeps, sessionId: string): number | undefined {
-  const rows = deps.hookEvents?.listBySession(sessionId, 100, undefined, ['PreToolUse']) ?? [];
+  const rows = deps.hookEvents?.listBySession(sessionId, 200, undefined, ['PreToolUse', 'PostToolUse']) ?? [];
   const previewTimes: number[] = [];
   for (const row of rows) {
     try {

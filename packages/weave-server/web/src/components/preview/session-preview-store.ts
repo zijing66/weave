@@ -40,7 +40,7 @@ function markActive(sessionId: string): void {
   emit();
 }
 
-/** 会话目标 → 优先可用 CDP（多个取最新启动的），其次会话窗口/web 服务，最后桌面显示器兜底。 */
+/** 会话目标 → 优先可用 CDP（多个取最新启动的），其次会话窗口/web 服务；不桌面兜底。 */
 export function pickSessionPreviewCandidate(
   candidates: readonly PreviewCandidate[],
 ): PreviewCandidate | null {
@@ -51,7 +51,6 @@ export function pickSessionPreviewCandidate(
   return (
     cdp ??
     usable.find((candidate) => candidate.kind === 'pid' || candidate.kind === 'url') ??
-    usable.find((candidate) => candidate.kind === 'desktop') ??
     null
   );
 }
