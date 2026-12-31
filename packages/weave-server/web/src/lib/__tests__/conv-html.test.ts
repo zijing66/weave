@@ -53,6 +53,18 @@ describe('conversationHtml', () => {
     expect(html).toContain('<a href="https://a.b/c"');
   });
 
+  it('有序列表不叠加手写序号，嵌套无序项保留子列表', () => {
+    const text = ['1. **甲**', '   - 子项', '2. 乙'].join('\n');
+    const html = conversationHtml([{ role: 'assistant', at, text }], { title: 't', labels });
+    expect(html).toContain('<ol><li><strong>甲</strong><ul><li>子项</li></ul></li><li>乙</li></ol>');
+    expect(html).not.toContain('li-mark">1.');
+  });
+
+  it('有序列表从非 1 起编号时带 start', () => {
+    const html = conversationHtml([{ role: 'assistant', at, text: '3. 丙\n4. 丁' }], { title: 't', labels });
+    expect(html).toContain('<ol start="3"><li>丙</li><li>丁</li></ol>');
+  });
+
   it('javascript: 链接降成纯文本，不出 <a>', () => {
     const html = conversationHtml([{ role: 'assistant', at, text: '[点我](javascript:alert(1))' }], {
       title: 't',

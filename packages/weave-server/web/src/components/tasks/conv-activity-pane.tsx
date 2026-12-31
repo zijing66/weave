@@ -144,7 +144,9 @@ export function ConvActivityPane({
         />
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'outputs' && 'hidden')}>
-        {tab === 'outputs' && <OutputsPanel sessionId={sessionId} mobileBackRef={mobileModal ? mobileBackRef : undefined} />}
+        {tab === 'outputs' && (
+          <OutputsPanel sessionId={sessionId} projectId={projectId} mobileBackRef={mobileModal ? mobileBackRef : undefined} />
+        )}
       </div>
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'widgets' && 'hidden')}>
         {tab === 'widgets' && shown && (

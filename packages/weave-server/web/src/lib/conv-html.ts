@@ -105,6 +105,7 @@ function listHtml(items: readonly MdItem[]): string {
   const build = (level: number): string => {
     const rows: string[] = [];
     let ordered = false;
+    let start = 1;
     while (i < items.length) {
       const item = items[i]!;
       if (item.level < level) break;
@@ -115,15 +116,23 @@ function listHtml(items: readonly MdItem[]): string {
         else rows.push(`<li>${sub}</li>`);
         continue;
       }
-      if (rows.length === 0) ordered = /^\d/.test(item.marker);
+      if (rows.length === 0) {
+        ordered = /^\d/.test(item.marker);
+        if (ordered) start = parseInt(item.marker, 10) || 1;
+      }
       i++;
-      const bullet = /^[•*+-]$/.test(item.marker) ? '' : `<span class="li-mark">${escHtml(item.marker)}</span> `;
-      let row = `<li>${bullet}${spansHtml(item.spans)}`;
+      const mark = ordered && /^\d+\.$/.test(item.marker)
+        ? ''
+        : /^[•*+-]$/.test(item.marker)
+          ? ''
+          : `<span class="li-mark">${escHtml(item.marker)}</span> `;
+      let row = `<li>${mark}${spansHtml(item.spans)}`;
       if (i < items.length && items[i]!.level > level) row += build(items[i]!.level);
       rows.push(`${row}</li>`);
     }
     const tag = ordered ? 'ol' : 'ul';
-    return `<${tag}>${rows.join('')}</${tag}>`;
+    const startAttr = ordered && start !== 1 ? ` start="${start}"` : '';
+    return `<${tag}${startAttr}>${rows.join('')}</${tag}>`;
   };
   return items.length > 0 ? build(items[0]!.level) : '';
 }
@@ -269,6 +278,7 @@ main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .body h1, .body h2, .body h3, .body h4, .body h5, .body h6 { margin: 14px 0 6px; line-height: 1.35; }
 .body h1 { font-size: 18px; } .body h2 { font-size: 16px; } .body h3 { font-size: 15px; }
 .body ul, .body ol { margin: 6px 0; padding-left: 22px; }
+.body ul { list-style-type: disc; }
 .body li { margin: 2px 0; }
 .li-mark { color: var(--muted); }
 .body code { font-family: 'Weave Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--code); padding: 1px 4px; border-radius: 4px; }

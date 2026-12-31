@@ -1,345 +1,134 @@
-import { useEffect, useMemo, useState, type MutableRefObject, type ReactElement } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronDown, ChevronRight, Eye, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, History, Info, Maximize2, Minimize2, Presentation, Search } from 'lucide-react';
-import { API_BASE, api, type SessionArtifact, type SessionArtifactEvent } from '@/lib/api';
-import { resolveDocRelative } from '@/lib/markdown-path';
-import { AssistantMarkdown } from '@/components/ui/assistant-markdown';
-import { formatStamp } from '@/lib/hook-payload';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Eye, FileCode, Folder, FolderOpen, Search } from 'lucide-react';
+import { api, type SessionArtifact } from '@/lib/api';
+import { menuPos } from '@/lib/font-scale';
+import { useTheme } from '@/lib/theme';
+import { errorText } from '@/lib/action-feedback';
+import { copyText } from '@/lib/clipboard';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
-import { Overlay } from '@/components/ui/overlay';
 import { useToast } from '@/components/Toast';
-import { OfficePreviewUrl } from '@/components/file-browser/OfficePreview';
-import { DownloadButton } from '@/components/ui/download-button';
-import { documentKindOf } from '@/components/file-browser/preview-kind';
 import { useSessionArtifacts } from './use-session-artifacts';
+import { exportMarkdownArtifactHtml } from './outputs-export';
+import { ArtifactDetail } from './output-detail';
+import {
+  buildArtifactForest,
+  collectDirKeys,
+  compactStamp,
+  defaultCollapsedKeys,
+  formatIconOf,
+  isMarkdown,
+  loadOutputsTreeCollapsed,
+  mtimeOf,
+  saveOutputsTreeCollapsed,
+  sizeText,
+  type DirNode,
+} from './outputs-tree';
 
-function sizeText(bytes: number | null): string {
-  if (bytes == null) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+function normalizePath(raw: string): string {
+  const s = raw.replace(/\\/g, '/');
+  return s.length > 1 ? s.replace(/\/+$/, '') : s;
 }
 
-function isMarkdown(ext: string): boolean {
-  return ext === 'md' || ext === 'markdown';
+function relativePathOf(root: string | null, abs: string): string {
+  const target = normalizePath(abs);
+  if (!root) return target;
+  const base = normalizePath(root);
+  if (base === '/') return target.replace(/^\/+/, '');
+  if (!base) return target;
+  const win = /^[A-Za-z]:/.test(target) || /^[A-Za-z]:/.test(base);
+  const a = target.split('/');
+  const b = base.split('/');
+  if (win && a[0]!.toLowerCase() !== b[0]!.toLowerCase()) return target;
+  let i = 0;
+  while (i < a.length && i < b.length && (win ? a[i]!.toLowerCase() === b[i]!.toLowerCase() : a[i] === b[i])) i += 1;
+  if (i === a.length && i === b.length) return '.';
+  return [...Array(Math.max(0, b.length - i)).fill('..'), ...a.slice(i)].join('/');
 }
 
-function formatIconOf(ext: string): { Icon: typeof FileText; className: string } {
-  const normalized = ext.toLowerCase();
-  if (normalized === 'md' || normalized === 'markdown') return { Icon: FileText, className: 'text-sky-300' };
-  if (normalized === 'pdf') return { Icon: FileType, className: 'text-rose-300' };
-  if (normalized === 'docx' || normalized === 'doc') return { Icon: FileText, className: 'text-blue-300' };
-  if (normalized === 'xlsx' || normalized === 'xls' || normalized === 'csv') return { Icon: FileSpreadsheet, className: 'text-emerald-300' };
-  if (normalized === 'pptx' || normalized === 'ppt') return { Icon: Presentation, className: 'text-orange-300' };
-  return { Icon: File, className: 'text-neutral-400' };
+function nativePath(raw: string): string {
+  return /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw;
 }
 
-interface DirNode {
-  name: string;
-  key: string;
-  dirs: Map<string, DirNode>;
-  files: SessionArtifact[];
-  count: number;
-  latest: string;
-}
-
-function mtimeOf(artifact: SessionArtifact): string {
-  return artifact.mtime ?? artifact.lastSeenAt;
-}
-
-function buildArtifactForest(items: SessionArtifact[]): DirNode[] {
-  if (items.length === 0) return [];
-  const roots = new Map<string, DirNode>();
-  const make = (name: string, key: string): DirNode => ({
-    name,
-    key,
-    dirs: new Map(),
-    files: [],
-    count: 0,
-    latest: '',
-  });
-  const childOf = (map: Map<string, DirNode>, parentKey: string, seg: string): DirNode => {
-    let child = map.get(seg);
-    if (!child) {
-      const key = !parentKey ? seg : parentKey === '/' ? `/${seg}` : `${parentKey}/${seg}`;
-      child = make(seg, key);
-      map.set(seg, child);
-    }
-    return child;
-  };
-  for (const item of items) {
-    const raw = item.path.replace(/\\/g, '/');
-    const segs = raw.split('/').filter(Boolean);
-    const dirSegs = raw.startsWith('/') ? ['/', ...segs.slice(0, -1)] : segs.slice(0, -1);
-    if (dirSegs.length === 0) dirSegs.push('.');
-    let map = roots;
-    let node: DirNode | null = null;
-    for (const seg of dirSegs) {
-      node = childOf(map, node?.key ?? '', seg);
-      map = node.dirs;
-    }
-    node!.files.push(item);
-  }
-  const finalize = (node: DirNode): void => {
-    let count = node.files.length;
-    let latest = node.files.reduce((max, f) => (mtimeOf(f) > max ? mtimeOf(f) : max), '');
-    for (const child of node.dirs.values()) {
-      finalize(child);
-      count += child.count;
-      if (child.latest > latest) latest = child.latest;
-    }
-    node.count = count;
-    node.latest = latest;
-  };
-  const list = [...roots.values()].sort((a, b) => a.name.localeCompare(b.name));
-  for (const root of list) finalize(root);
-  return list;
-}
-
-function collectDirKeys(nodes: readonly DirNode[], out: Set<string>): void {
-  for (const node of nodes) {
-    out.add(node.key);
-    collectDirKeys([...node.dirs.values()], out);
-  }
-}
-
-function sourceLabel(t: ReturnType<typeof useT>, kind: string): string {
-  if (kind === 'write' || kind === 'command' || kind === 'mention') {
-    return t(`tasks.outputsSourceKind.${kind}` as Parameters<typeof t>[0]);
-  }
-  return kind;
-}
-
-function actionLabel(t: ReturnType<typeof useT>, action: SessionArtifactEvent['action']): string {
-  return t(`tasks.outputsAction.${action}` as Parameters<typeof t>[0]);
-}
-
-function ArtifactPreview({ sessionId, artifact }: { sessionId: string; artifact: SessionArtifact }) {
-  const t = useT();
-  const url = api.sessionArtifactFileUrl(sessionId, artifact.artifactId, artifact.mtime);
-  const downloadUrl = api.sessionArtifactFileUrl(sessionId, artifact.artifactId, artifact.mtime, true);
-  const isMd = isMarkdown(artifact.ext);
-  const docKind = documentKindOf(artifact.name);
-  const isPdf = docKind === 'pdf';
-  const isOffice = docKind === 'docx' || docKind === 'xlsx' || docKind === 'pptx';
-  const textQuery = useQuery({
-    queryKey: ['session-artifact-text', sessionId, artifact.artifactId, artifact.mtime],
-    queryFn: async () => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status}`);
-      return res.text();
-    },
-    enabled: isMd,
-    staleTime: 30_000,
-    retry: false,
-  });
-  const mdResolve = useMemo(() => {
-    const fileUrl = (path: string): string =>
-      `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`;
-    return {
-      image: (src: string): string => {
-        const resolved = resolveDocRelative(artifact.path, src, { root: 'absolute' });
-        return resolved ? fileUrl(resolved.path) : src;
-      },
-      link: (href: string): { href: string } | null => {
-        const resolved = resolveDocRelative(artifact.path, href, { root: 'absolute' });
-        if (!resolved) return null;
-        return { href: `${fileUrl(resolved.path)}${resolved.hash}` };
-      },
-    };
-  }, [artifact.path, sessionId]);
-  if (artifact.status === 'archived') {
-    return <p className="p-4 text-11 text-neutral-500">{t('tasks.outputsArchivedHint')}</p>;
-  }
-  if (isPdf) {
-    return <iframe key={url} src={url} title={artifact.name} className="min-h-0 flex-1 border-0 bg-white" />;
-  }
-  if (isOffice) {
-    return <OfficePreviewUrl key={url} name={artifact.name} url={url} />;
-  }
-  if (isMd) {
-    if (textQuery.isPending) return <p className="p-4 text-11 text-neutral-500">{t('tasks.outputsLoading')}</p>;
-    if (textQuery.error) return <p className="p-4 text-11 text-rose-300">{t('tasks.outputsPreviewFailed')}</p>;
-    return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <AssistantMarkdown text={textQuery.data ?? ''} resolve={mdResolve} />
-      </div>
-    );
-  }
+function IndentGuides({ depth }: { depth: number }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-      <p className="text-11 text-neutral-500">{t('tasks.outputsNoPreview')}</p>
-      <DownloadButton url={downloadUrl} name={artifact.name} variant="label" />
-    </div>
+    <>
+      {Array.from({ length: depth }, (_, level) => (
+        <span
+          key={level}
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 w-px bg-edge/[0.12]"
+          style={{ left: 12 + level * 12 }}
+        />
+      ))}
+    </>
   );
 }
 
-function ArtifactDetail({ sessionId, artifact }: { sessionId: string; artifact: SessionArtifact }) {
-  const t = useT();
-  const toast = useToast();
-  const [mode, setMode] = useState<'preview' | 'detail'>('preview');
-  const [fullscreen, setFullscreen] = useState(false);
-  const detail = useQuery({
-    queryKey: ['session-artifact-detail', sessionId, artifact.artifactId],
-    queryFn: () => api.sessionArtifactDetail(sessionId, artifact.artifactId),
-    enabled: mode === 'detail',
-    staleTime: 0,
-    retry: false,
-  });
-  const openFolder = (): void => {
-    void api.openSessionArtifactFolder(sessionId, artifact.artifactId).catch(() => {
-      toast.show('error', t('tasks.outputsOpenFolderFailed'));
-    });
-  };
-  const downloadUrl = api.sessionArtifactFileUrl(sessionId, artifact.artifactId, artifact.mtime, true);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center gap-1 border-b border-edge/[0.06] px-2 py-1.5">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-11 font-medium text-neutral-200">{artifact.name}</p>
-          <p className="truncate text-10 text-neutral-500">{artifact.path}</p>
-        </div>
-        <DownloadButton url={downloadUrl} name={artifact.name} />
-        <Tooltip label={t('tasks.outputsOpenFolder')}>
-          <button
-            type="button"
-            aria-label={t('tasks.outputsOpenFolder')}
-            disabled={artifact.status === 'archived'}
-            onClick={openFolder}
-            className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200 disabled:opacity-40"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-          </button>
-        </Tooltip>
-      </div>
-      <div className="flex shrink-0 items-center gap-1 border-b border-edge/[0.06] px-2 py-1">
-        {(['preview', 'detail'] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            onClick={() => setMode(m)}
-            className={cn(
-              'rounded px-2 py-0.5 text-10',
-              mode === m ? 'bg-edge/[0.1] text-neutral-100' : 'text-neutral-500 hover:text-neutral-300',
-            )}
-          >
-            {m === 'preview' ? t('tasks.outputsPreview') : t('tasks.outputsDetails')}
-          </button>
-        ))}
-        {mode === 'preview' && artifact.status === 'active' && (
-          <Tooltip label={t('tasks.outputsFullscreen')} className="ml-auto">
-            <button
-              type="button"
-              aria-label={t('tasks.outputsFullscreen')}
-              onClick={() => setFullscreen(true)}
-              className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-          </Tooltip>
-        )}
-      </div>
-      {mode === 'preview' ? (
-        <ArtifactPreview sessionId={sessionId} artifact={artifact} />
-      ) : (
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-11">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-neutral-400">
-            <dt>{t('tasks.outputsDetailsSize')}</dt>
-            <dd className="text-neutral-300">{sizeText(artifact.size) || '—'}</dd>
-            <dt>{t('tasks.outputsDetailsExt')}</dt>
-            <dd className="text-neutral-300">.{artifact.ext}</dd>
-            <dt>{t('tasks.outputsDetailsFirstSeen')}</dt>
-            <dd className="text-neutral-300">{formatStamp(artifact.firstSeenAt)}</dd>
-            <dt>{t('tasks.outputsDetailsLastSeen')}</dt>
-            <dd className="text-neutral-300">{formatStamp(artifact.lastSeenAt)}</dd>
-            <dt>{t('tasks.outputsDetailsStatus')}</dt>
-            <dd className="text-neutral-300">
-              {artifact.status === 'active' ? t('tasks.outputsStatusActive') : t('tasks.outputsStatusArchived')}
-            </dd>
-          </dl>
-          <div>
-            <p className="mb-1 flex items-center gap-1 font-medium text-neutral-300">
-              <Info className="h-3 w-3" />
-              {t('tasks.outputsSource')}
-            </p>
-            <p className="rounded border border-edge/[0.08] bg-neutral-950/40 p-2 text-10 text-neutral-400">
-              {sourceLabel(t, artifact.lastSourceKind)}
-              {artifact.lastSourceSummary ? ` · ${artifact.lastSourceSummary}` : ''}
-            </p>
-          </div>
-          <div>
-            <p className="mb-1 flex items-center gap-1 font-medium text-neutral-300">
-              <History className="h-3 w-3" />
-              {t('tasks.outputsHistoryTimeline')}
-            </p>
-            {detail.isPending ? (
-              <p className="text-10 text-neutral-500">{t('tasks.outputsLoading')}</p>
-            ) : detail.error ? (
-              <p className="text-10 text-rose-300">{t('tasks.outputsDetailFailed')}</p>
-            ) : (
-              <ul className="space-y-1.5">
-                {(detail.data?.events ?? []).map((event, i) => (
-                  <li key={`${event.at}:${event.action}:${i}`} className="rounded border border-edge/[0.06] p-1.5 text-10">
-                    <div className="flex items-center gap-1 text-neutral-300">
-                      <span>{actionLabel(t, event.action)}</span>
-                      <span className="text-neutral-500">{formatStamp(event.at)}</span>
-                      {event.toolName && <span className="text-neutral-500">· {event.toolName}</span>}
-                    </div>
-                    {event.snippet && <p className="mt-0.5 break-all text-neutral-500">{event.snippet}</p>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-      <Overlay
-        open={fullscreen}
-        onClose={() => setFullscreen(false)}
-        zIndex={60}
-        backdrop={false}
-        containerClassName="inset-0"
-      >
-        <div className="flex h-full w-full flex-col bg-neutral-950">
-          <div className="flex shrink-0 items-center gap-2 border-b border-edge/[0.08] px-3 py-2">
-            <p className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">{artifact.name}</p>
-            <DownloadButton url={downloadUrl} name={artifact.name} />
-            <Tooltip label={t('tasks.outputsExitFullscreen')}>
-              <button
-                type="button"
-                aria-label={t('tasks.outputsExitFullscreen')}
-                onClick={() => setFullscreen(false)}
-                className="rounded p-1 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
-              >
-                <Minimize2 className="h-4 w-4" />
-              </button>
-            </Tooltip>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-col">
-            <ArtifactPreview sessionId={sessionId} artifact={artifact} />
-          </div>
-        </div>
-      </Overlay>
-    </div>
-  );
-}
+type OutputsContextTarget =
+  | { kind: 'file'; artifact: SessionArtifact }
+  | { kind: 'dir'; absolutePath: string; name: string };
 
 export function OutputsPanel({
   sessionId,
+  projectId,
   mobileBackRef,
 }: {
   sessionId: string;
+  projectId: number;
   mobileBackRef?: MutableRefObject<(() => boolean) | null>;
 }) {
   const t = useT();
   const toast = useToast();
+  const theme = useTheme();
   const query = useSessionArtifacts(sessionId);
+  const projects = useQuery(PROJECTS_QUERY).data ?? [];
+  const projectPath = projects.find((p) => p.id === projectId)?.path ?? null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; target: OutputsContextTarget } | null>(null);
+  const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(
+    () => loadOutputsTreeCollapsed(sessionId) ?? new Set(),
+  );
+  const [timeSort, setTimeSort] = useState<'default' | 'asc' | 'desc'>('default');
+  const defaultCollapsedFor = useRef<string | null>(
+    loadOutputsTreeCollapsed(sessionId) ? sessionId : null,
+  );
+  const historyCollapsedFor = useRef<string | null>(null);
+  const treeScrollRef = useRef<HTMLDivElement | null>(null);
+  const restoreOnBackRef = useRef<{ artifactId: string; scrollTop: number; scrollLeft: number } | null>(null);
+
+  const openArtifact = (artifactId: string): void => {
+    const el = treeScrollRef.current;
+    restoreOnBackRef.current = {
+      artifactId,
+      scrollTop: el?.scrollTop ?? 0,
+      scrollLeft: el?.scrollLeft ?? 0,
+    };
+    setSelectedId(artifactId);
+  };
+
+  useLayoutEffect(() => {
+    if (selectedId !== null) return;
+    const restore = restoreOnBackRef.current;
+    if (!restore) return;
+    restoreOnBackRef.current = null;
+    const scroller = treeScrollRef.current;
+    if (scroller) {
+      scroller.scrollTop = restore.scrollTop;
+      scroller.scrollLeft = restore.scrollLeft;
+      const target = scroller.querySelector<HTMLButtonElement>(
+        `[data-artifact-id="${CSS.escape(restore.artifactId)}"]`,
+      );
+      target?.focus({ preventScroll: true });
+    }
+  }, [selectedId]);
   const [search, setSearch] = useState('');
   const [extFilter, setExtFilter] = useState<string | null>(null);
   const searching = search.trim().length > 0;
@@ -352,6 +141,33 @@ export function OutputsPanel({
     null;
 
   useEffect(() => {
+    const stored = loadOutputsTreeCollapsed(sessionId);
+    defaultCollapsedFor.current = stored ? sessionId : null;
+    historyCollapsedFor.current = null;
+    setCollapsed(stored ?? new Set());
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (defaultCollapsedFor.current !== sessionId) return;
+    saveOutputsTreeCollapsed(sessionId, collapsed);
+  }, [collapsed, sessionId]);
+
+  useEffect(() => {
+    if (!data || defaultCollapsedFor.current === sessionId) return;
+    defaultCollapsedFor.current = sessionId;
+    setCollapsed(defaultCollapsedKeys(buildArtifactForest([...data.items, ...(data.history ?? [])])));
+  }, [data, sessionId]);
+
+  useEffect(() => {
+    if (!historyOpen && !searching) return;
+    const history = historyQuery.data?.history ?? data?.history;
+    if (!history || historyCollapsedFor.current === sessionId) return;
+    historyCollapsedFor.current = sessionId;
+    const defaults = defaultCollapsedKeys(buildArtifactForest(history));
+    if (defaults.size > 0) setCollapsed((prev) => new Set([...prev, ...defaults]));
+  }, [historyOpen, searching, historyQuery.data, data, sessionId]);
+
+  useEffect(() => {
     if (!mobileBackRef || !selectedId) return;
     const handler = (): boolean => {
       setSelectedId(null);
@@ -362,6 +178,115 @@ export function OutputsPanel({
       if (mobileBackRef.current === handler) mobileBackRef.current = null;
     };
   }, [mobileBackRef, selectedId]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = (e: Event): void => {
+      if (ctxMenuRef.current?.contains(e.target as Node)) return;
+      setCtxMenu(null);
+    };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('contextmenu', close, true);
+    window.addEventListener('scroll', close, { capture: true, passive: true });
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('contextmenu', close, true);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', close);
+    };
+  }, [ctxMenu]);
+
+  const exportHtml = (artifact: SessionArtifact): void => {
+    setCtxMenu(null);
+    void exportMarkdownArtifactHtml({
+      sessionId,
+      artifact,
+      theme,
+      labels: {
+        user: t('tasks.convRoleUser'),
+        assistant: t('tasks.convRoleAssistant'),
+        plan: t('tasks.convPlan'),
+      },
+    })
+      .then(() => toast.show('success', t('tasks.outputsHtmlSaved')))
+      .catch((e) => toast.show('error', t('tasks.outputsHtmlFailed', { error: errorText(e) })));
+  };
+
+  const copyValue = (value: string): void => {
+    setCtxMenu(null);
+    void copyText(value).then((ok) => {
+      toast.show(ok ? 'success' : 'error', ok ? t('tasks.copied') : t('common.copyFailed'));
+    });
+  };
+
+  const openArtifactContextMenu = (artifact: SessionArtifact) => (e: React.MouseEvent): void => {
+    e.preventDefault();
+    setCtxMenu({ x: e.clientX, y: e.clientY, target: { kind: 'file', artifact } });
+  };
+
+  const openDirContextMenu = (node: DirNode) => (e: React.MouseEvent): void => {
+    e.preventDefault();
+    setCtxMenu({
+      x: e.clientX,
+      y: e.clientY,
+      target: { kind: 'dir', absolutePath: nativePath(node.key), name: node.name || '/' },
+    });
+  };
+
+  const ctxMenuPortal = ctxMenu
+    ? (() => {
+        const target = ctxMenu.target;
+        const isFile = target.kind === 'file';
+        const absolutePath = isFile ? target.artifact.path : target.absolutePath;
+        const name = isFile ? target.artifact.name : target.name;
+        const relativePath = relativePathOf(projectPath, absolutePath);
+        return createPortal(
+          <div
+            ref={ctxMenuRef}
+            style={menuPos(ctxMenu.x, ctxMenu.y, 220, isFile && isMarkdown(target.artifact.ext) ? 160 : 132)}
+            className="fixed z-[65] w-52 rounded-lg border border-edge/[0.08] bg-neutral-900 py-1 shadow-mac"
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <p className="truncate px-3 pb-1 pt-0.5 text-10 text-neutral-500" title={absolutePath}>
+              {name}
+            </p>
+            <button
+              type="button"
+              onClick={() => copyValue(name)}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+            >
+              {t('tasks.outputsCopyName')}
+            </button>
+            <button
+              type="button"
+              onClick={() => copyValue(absolutePath)}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+            >
+              {t('tasks.outputsCopyAbsPath')}
+            </button>
+            <button
+              type="button"
+              onClick={() => copyValue(relativePath)}
+              className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+            >
+              {t('tasks.outputsCopyRelPath')}
+            </button>
+            {isFile && isMarkdown(target.artifact.ext) && (
+              <button
+                type="button"
+                onClick={() => exportHtml(target.artifact)}
+                className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.06] hover:text-neutral-100"
+              >
+                <FileCode className="h-3.5 w-3.5" />
+                {t('tasks.convShareHtml')}
+              </button>
+            )}
+          </div>,
+          document.body,
+        );
+      })()
+    : null;
 
   if (selected) {
     return (
@@ -376,7 +301,8 @@ export function OutputsPanel({
             {t('tasks.outputsBack')}
           </button>
         </div>
-        <ArtifactDetail sessionId={sessionId} artifact={selected} />
+        <ArtifactDetail sessionId={sessionId} artifact={selected} onMdContextMenu={openArtifactContextMenu(selected)} />
+        {ctxMenuPortal}
       </div>
     );
   }
@@ -412,52 +338,70 @@ export function OutputsPanel({
   const noMatches = filtering && !historyQuery.isPending && filteredItems.length === 0 && historyItems.length === 0;
 
   const renderRow = (artifact: SessionArtifact, depth: number): ReactElement => {
-    const { Icon, className } = formatIconOf(artifact.ext);
+    const { Icon, className, badgeClassName } = formatIconOf(artifact.ext);
     return (
-    <li key={artifact.artifactId} className="group flex items-center gap-1.5 border-b border-edge/[0.04] py-1.5 pr-2 text-11" style={{ paddingLeft: 8 + depth * 12 }}>
-      <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
-      <button
-        type="button"
-        onClick={() => setSelectedId(artifact.artifactId)}
-        className="min-w-0 flex-1 text-left"
+      <li
+        key={artifact.artifactId}
+        onContextMenu={openArtifactContextMenu(artifact)}
+        className="group flex w-full items-center border-b border-edge/[0.04] text-11 hover:bg-edge/[0.04]"
       >
-        <span className="block truncate text-neutral-200">{artifact.name}</span>
-      </button>
-      {artifact.ext && (
-        <span className="shrink-0 rounded bg-edge/[0.08] px-1 text-9 uppercase text-neutral-400">
-          .{artifact.ext}
-        </span>
-      )}
-      <span className="shrink-0 text-10 tabular-nums text-neutral-500">{sizeText(artifact.size)}</span>
-      <span className="shrink-0 text-10 tabular-nums text-neutral-600">
-        {formatStamp(mtimeOf(artifact))}
-      </span>
-      <Tooltip label={t('tasks.outputsPreview')}>
-        <button
-          type="button"
-          aria-label={t('tasks.outputsPreview')}
-          onClick={() => setSelectedId(artifact.artifactId)}
-          className="shrink-0 rounded p-1 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
-        >
-          <Eye className="h-3.5 w-3.5" />
-        </button>
-      </Tooltip>
-      <Tooltip label={t('tasks.outputsOpenFolder')}>
-        <button
-          type="button"
-          aria-label={t('tasks.outputsOpenFolder')}
-          disabled={artifact.status === 'archived'}
-          onClick={() => {
-            void api.openSessionArtifactFolder(sessionId, artifact.artifactId).catch(() => {
-              toast.show('error', t('tasks.outputsOpenFolderFailed'));
-            });
-          }}
-          className="shrink-0 rounded p-1 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200 disabled:opacity-40"
-        >
-          <FolderOpen className="h-3.5 w-3.5" />
-        </button>
-      </Tooltip>
-    </li>
+        <div className="relative flex shrink-0 items-center gap-1 py-1.5" style={{ paddingLeft: 6 + depth * 12 }}>
+          <IndentGuides depth={depth} />
+          <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
+          <button
+            type="button"
+            data-artifact-id={artifact.artifactId}
+            onClick={() => openArtifact(artifact.artifactId)}
+            className="w-[180px] shrink-0 truncate rounded-sm text-left text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500/70"
+            title={artifact.name}
+          >
+            {artifact.name}
+          </button>
+        </div>
+        <div className="sticky right-0 z-10 ml-auto flex shrink-0 items-center gap-0.5 bg-neutral-900 px-0.5 py-1.5">
+          <span
+            className={cn(
+              'inline-flex h-4 w-7 shrink-0 items-center justify-center truncate whitespace-nowrap rounded px-0.5 text-9 uppercase',
+              badgeClassName,
+            )}
+          >
+            {artifact.ext ? `.${artifact.ext}` : ''}
+          </span>
+          <span className="inline-flex h-4 w-12 shrink-0 items-center justify-center whitespace-nowrap rounded bg-violet-500/15 px-0.5 text-9 tabular-nums text-violet-300">
+            {sizeText(artifact.size)}
+          </span>
+          <span className="inline-flex h-4 w-16 shrink-0 items-center justify-center whitespace-nowrap rounded bg-amber-500/15 px-0.5 text-9 tabular-nums text-amber-300">
+            {compactStamp(mtimeOf(artifact))}
+          </span>
+          <span className="flex w-9 shrink-0 items-center justify-end">
+            <Tooltip label={t('tasks.outputsPreview')}>
+              <button
+                type="button"
+                aria-label={t('tasks.outputsPreview')}
+                onClick={() => openArtifact(artifact.artifactId)}
+                className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+              >
+                <Eye className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+            <Tooltip label={t('tasks.outputsOpenFolder')}>
+              <button
+                type="button"
+                aria-label={t('tasks.outputsOpenFolder')}
+                disabled={artifact.status === 'archived'}
+                onClick={() => {
+                  void api.openSessionArtifactFolder(sessionId, artifact.artifactId).catch(() => {
+                    toast.show('error', t('tasks.outputsOpenFolderFailed'));
+                  });
+                }}
+                className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200 disabled:opacity-40"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+          </span>
+        </div>
+      </li>
     );
   };
 
@@ -470,41 +414,86 @@ export function OutputsPanel({
     });
   };
 
+  const nodeTime = (node: DirNode): number => {
+    const t = Date.parse(node.latest);
+    return Number.isFinite(t) ? t : 0;
+  };
+  const fileTime = (file: SessionArtifact): number => {
+    const t = Date.parse(mtimeOf(file));
+    return Number.isFinite(t) ? t : 0;
+  };
+  const compareTime = (a: number, b: number): number =>
+    timeSort === 'asc' ? a - b : b - a;
+
   const renderNode = (node: DirNode, depth: number): ReactElement => {
     const open = !collapsed.has(node.key);
     const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
     const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+    const children: Array<{ key: string; at: number; name: string; node: ReactElement }> = !open
+      ? []
+      : timeSort === 'default'
+        ? [
+            ...dirs.map((child) => ({
+              key: `d:${child.key}`,
+              at: 0,
+              name: child.name,
+              node: renderNode(child, depth + 1),
+            })),
+            ...files.map((file) => ({
+              key: `f:${file.artifactId}`,
+              at: 0,
+              name: file.name,
+              node: renderRow(file, depth + 1),
+            })),
+          ]
+        : [
+            ...dirs.map((child) => ({
+              key: `d:${child.key}`,
+              at: nodeTime(child),
+              name: child.name,
+              node: renderNode(child, depth + 1),
+            })),
+            ...files.map((file) => ({
+              key: `f:${file.artifactId}`,
+              at: fileTime(file),
+              name: file.name,
+              node: renderRow(file, depth + 1),
+            })),
+          ].sort((a, b) => compareTime(a.at, b.at) || a.name.localeCompare(b.name));
     return (
-      <div key={node.key}>
+      <li key={node.key} className="list-none">
         <button
           type="button"
           onClick={() => toggleDir(node.key)}
-          className="flex w-full items-center gap-1 py-1 pr-2 text-left text-10 text-neutral-400 hover:bg-edge/[0.04]"
-          style={{ paddingLeft: 8 + depth * 12 }}
+          onContextMenu={openDirContextMenu(node)}
+          className="relative flex w-max items-center gap-1 py-1 pr-2 text-left text-10 text-neutral-400 hover:bg-edge/[0.04]"
+          style={{ paddingLeft: 6 + depth * 12 }}
         >
+          <IndentGuides depth={depth} />
           {open ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
           <Folder className="h-3 w-3 shrink-0 text-amber-400/70" />
-          <span className="min-w-0 truncate" title={node.key}>
+          <span className="min-w-0 max-w-[180px] truncate" title={node.key}>
             {node.name || '/'}
           </span>
-          <span className="shrink-0 rounded bg-edge/[0.08] px-1 text-9 tabular-nums text-neutral-400">
+          <span className="shrink-0 rounded bg-violet-500/15 px-1 text-9 tabular-nums text-violet-300">
             {node.count}
           </span>
-          <span className="ml-auto shrink-0 tabular-nums text-neutral-600">{node.latest ? formatStamp(node.latest) : ''}</span>
+          <span className="shrink-0 whitespace-nowrap rounded bg-amber-500/15 px-1 text-9 tabular-nums text-amber-300">
+            {node.latest ? compactStamp(node.latest) : ''}
+          </span>
         </button>
-        {open && (
-          <div>
-            {dirs.map((child) => renderNode(child, depth + 1))}
-            {files.length > 0 && <ul>{files.map((file) => renderRow(file, depth + 1))}</ul>}
-          </div>
-        )}
-      </div>
+        {open && children.length > 0 && <ul className="m-0 list-none p-0">{children.map((child) => child.node)}</ul>}
+      </li>
     );
   };
 
   const renderTree = (items: SessionArtifact[]): ReactElement | null => {
     const roots = buildArtifactForest(items);
-    return roots.length > 0 ? <>{roots.map((root) => renderNode(root, 0))}</> : null;
+    const sorted = [...roots].sort((a, b) => {
+      if (timeSort === 'default') return a.name.localeCompare(b.name);
+      return compareTime(nodeTime(a), nodeTime(b)) || a.name.localeCompare(b.name);
+    });
+    return sorted.length > 0 ? <ul className="m-0 list-none p-0">{sorted.map((root) => renderNode(root, 0))}</ul> : null;
   };
 
   const renderGroup = (title: string, items: SessionArtifact[]): ReactElement | null => {
@@ -520,7 +509,7 @@ export function OutputsPanel({
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col">
       {(data.items.length > 0 || data.historyCount > 0) && (
         <div className="border-b border-edge/[0.06] px-2 py-1">
           <div className="flex items-center gap-1">
@@ -595,29 +584,65 @@ export function OutputsPanel({
         <p className="p-4 text-center text-11 text-neutral-500">{t('tasks.outputsEmpty')}</p>
       )}
       {noMatches && <p className="p-4 text-center text-11 text-neutral-500">{t('tasks.outputsNoMatch')}</p>}
-      {renderGroup(t('tasks.outputsProject'), projectItems)}
-      {renderGroup(t('tasks.outputsExternal'), externalItems)}
-      {(data.historyCount > 0 || historyItems.length > 0) && (
-        <div className="mt-1">
-          <button
-            type="button"
-            onClick={() => setHistoryOpen((v) => !v)}
-            className="flex w-full items-center gap-1 px-2 py-1.5 text-10 font-medium text-neutral-400 hover:text-neutral-200"
-          >
-            {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            {t('tasks.outputsHistory')} ({searching ? historyItems.length : data.historyCount})
-          </button>
-          {showHistory && (
-            <div>
-              {historyQuery.isPending ? (
-                <p className="px-3 py-2 text-10 text-neutral-500">{t('tasks.outputsLoading')}</p>
-              ) : (
-                renderTree(historyItems)
+      {(data.items.length > 0 || data.historyCount > 0) && (
+        <div className="flex shrink-0 items-center border-b border-edge/[0.06] bg-neutral-950/50 text-9 text-neutral-500">
+          <span className="min-w-0 flex-1 px-2 py-1">{t('tasks.outputsColumnName')}</span>
+          <div className="flex shrink-0 items-center gap-0.5 px-0.5 py-1">
+            <span className="w-7 text-center">{t('tasks.outputsDetailsExt')}</span>
+            <span className="w-12 text-center">{t('tasks.outputsDetailsSize')}</span>
+            <Tooltip label={t('tasks.outputsSortTime')}>
+              <button
+                type="button"
+                onClick={() =>
+                  setTimeSort((cur) => (cur === 'default' ? 'asc' : cur === 'asc' ? 'desc' : 'default'))
+                }
+                className={cn(
+                  'inline-flex h-4 w-16 shrink-0 items-center justify-center gap-0.5 rounded hover:bg-edge/[0.08] hover:text-neutral-200',
+                  timeSort !== 'default' && 'text-neutral-200',
+                )}
+              >
+                {t('tasks.outputsColumnTime')}
+                {timeSort === 'asc' ? (
+                  <ArrowUp className="h-3 w-3" />
+                ) : timeSort === 'desc' ? (
+                  <ArrowDown className="h-3 w-3" />
+                ) : (
+                  <ArrowUpDown className="h-3 w-3 opacity-50" />
+                )}
+              </button>
+            </Tooltip>
+            <span className="w-9" />
+          </div>
+        </div>
+      )}
+      <div ref={treeScrollRef} className="min-h-0 flex-1 overflow-auto">
+        <div className="w-max min-w-full">
+          {renderGroup(t('tasks.outputsProject'), projectItems)}
+          {renderGroup(t('tasks.outputsExternal'), externalItems)}
+          {(data.historyCount > 0 || historyItems.length > 0) && (
+            <div className="mt-1">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((v) => !v)}
+                className="flex w-full items-center gap-1 px-2 py-1.5 text-10 font-medium text-neutral-400 hover:text-neutral-200"
+              >
+                {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                {t('tasks.outputsHistory')} ({searching ? historyItems.length : data.historyCount})
+              </button>
+              {showHistory && (
+                <div>
+                  {historyQuery.isPending ? (
+                    <p className="px-3 py-2 text-10 text-neutral-500">{t('tasks.outputsLoading')}</p>
+                  ) : (
+                    renderTree(historyItems)
+                  )}
+                </div>
               )}
             </div>
           )}
         </div>
-      )}
+      </div>
+      {ctxMenuPortal}
     </div>
   );
 }
