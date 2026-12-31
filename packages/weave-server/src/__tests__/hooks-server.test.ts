@@ -683,7 +683,9 @@ describe('daemon server /hooks/plugins API', () => {
     const res = await get('/hooks/plugins/demo-plugin/export');
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('application/zip');
-    expect(res.headers.get('content-disposition')).toBe('attachment; filename="demo-plugin.zip"');
+    expect(res.headers.get('content-disposition')).toBe(
+      'attachment; filename="demo-plugin.zip"; filename*=UTF-8\'\'demo-plugin.zip',
+    );
     const buf = Buffer.from(await res.arrayBuffer());
     expect(buf.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
 
