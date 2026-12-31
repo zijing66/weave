@@ -47,6 +47,17 @@ export const PROJECTS_TOOLS = [
     outputSchema: { type: 'object', properties: { project: PROJECT_REF }, required: ['project'] },
   },
   {
+    name: 'resolve_task_project',
+    description:
+      "Resolve the owning project of a task by its target path before dispatching/creating a session. Paths under the superagent repo's projects/<project>/** belong to that <project> (records/tests/scripts), not to the superagent project; only superagent repo maintenance (teams/playbooks/agents/state/root files) maps to superagent. Returns projectId/projectName/projectPath/reason, or ok=false with reason.",
+    inputSchema: {
+      type: 'object',
+      required: ['path'],
+      properties: { path: { type: 'string', description: 'absolute path of the task target (file or directory)' } },
+    },
+    outputSchema: { type: 'object', additionalProperties: true },
+  },
+  {
     name: 'get_config_catalog',
     description:
       "Vocabulary of one harness config file (claude JSON / codex TOML); read before get_config/set_config.",
@@ -155,7 +166,7 @@ export const PROJECTS_TOOLS = [
   {
     name: 'new_session',
     description:
-      "Start a new harness session in projectId (resolve from list_projects by path; never reuse or message a session from another project). Pass a task-specific title and record targetProjectId/projectPath/sessionId in the ledger. Opens a terminal if needed; optional worktree=true isolates a git worktree; optional target from list_terminals attaches as a split (gone/full target fails with reason). MCP-started sessions are taskbar-hidden by default (show via set_terminal_visibility). Session id is assigned on registration — claim by projectId+title in list_sessions, then verify_session_target. Use the host native channel to hand off work; send_message is only for cross-harness/cross-machine/no native channel. 501 when harness cannot start, 409 when not integrated.",
+      "Start a new harness session in projectId (resolve from list_projects by path; never reuse or message a session from another project). Pass a task-specific title and record targetProjectId/projectPath/sessionId in the ledger. Opens a terminal if needed; optional worktree=true isolates a git worktree; optional target from list_terminals attaches as a split (gone/full target fails with reason). MCP-started sessions are taskbar-hidden by default (show via set_terminal_visibility). Session id is assigned on registration — claim by projectId+title in list_sessions, then verify_session_target. Use the host native channel to hand off work; send_message is only for cross-harness/cross-machine/no native channel. 501 when harness cannot start, 409 when not integrated or the project is superagent (superagent sessions are created manually from the dashboard only).",
     inputSchema: {
       type: 'object',
       required: ['projectId', 'harness'],
@@ -165,6 +176,7 @@ export const PROJECTS_TOOLS = [
         worktree: { type: 'boolean' },
         target: { type: 'string', description: 'targetId from list_terminals — attach into that tab as a split' },
         title: { type: 'string', description: 'rename the session to this after it registers (use the current task; required by coordinator dispatch policy)' },
+        taskPath: { type: 'string', description: 'absolute path of the task target; server rejects (409) when its owning project differs from projectId (projects/<project>/** belongs to <project>, not superagent)' },
       },
     },
     outputSchema: { type: 'object', additionalProperties: true },
@@ -253,6 +265,8 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       // 服务端没有单条 GET（只有列表）：按 id 过滤，找不到明确报错，
       // 绝不让 SPA 的 HTML 兜底页冒充项目行。
       return { method: 'GET', path: '/projects' };
+    case 'resolve_task_project':
+      return { method: 'GET', path: `/projects/resolve-task-project${qs({ path: str(args.path) })}` };
     case 'get_config_catalog':
       return {
         method: 'GET',
@@ -300,6 +314,7 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
           ...(args.worktree === undefined ? {} : { worktree: args.worktree }),
           ...(args.target === undefined ? {} : { target: args.target }),
           ...(args.title === undefined ? {} : { title: args.title }),
+          ...(args.taskPath === undefined ? {} : { taskPath: args.taskPath }),
           __viaMcp: true,
         },
       };
@@ -360,6 +375,7 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
           lastSeenAt: p.lastSeenAt,
           archivedAt: p.archivedAt,
           hidden: p.hidden,
+          superagent: p.superagent === true,
           harnesses: p.harnesses,
         })),
       };

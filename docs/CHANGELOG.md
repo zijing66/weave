@@ -6,6 +6,8 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **任务归属按语义项目解析（修复派单归因）**：superagent 仓 `projects/<项目>/**` 下的记录/测试/脚本/产物归属 `<项目>` 对应项目（按 `.project-id`/目录名对回），只有超级代理仓自身维护才归 superagent；新增 `GET /projects/resolve-task-project` 与 MCP `resolve_task_project`，`new_session` 支持 `taskPath` 校验（归属不符 409 拒建）；`dispatch` skill 与协调者人设要求派单前先解析归属，`list_projects` 回包补 `superagent` 标记。
+- **超级代理仓自己的会话只允许前台手动创建**：`/projects/:id/new-session` 对 superagent 项目拒绝 MCP/联邦自动创建（`viaMcp`）与项目 token 调用（409，提示仅可从 dashboard 手动创建），前台手动新建照常；协调者人设与 `new_session` MCP 说明同步。
 - **超级代理项目会话不自动回收**：超级代理仓的会话不再按 1 小时无 prompt / `sessions.idleDays` 闲置窗过期删除，也不被宿主空壳判定清走、不进入「已收纳」、不被归档自动关终端、不被内存压力 LRU 淘汰（`autoDeleteAt` 恒为空、倒计时隐藏），只由手动删除。
 - **超级代理派单放开子 agent 并行**：协调者人设与 `dispatch` skill 写明派单正文可提示目标会话按任务需要自行派多个子 agent 并行推进，视具体任务而定、不强制每个会话都派（任务仍只派给一个会话承接）。
 - **临时脚本落点与脚本纪律**：`weave init` 托管块新增「临时脚本」段（存量项目重跑 `weave init` 生效）——通用脚本按项目既有脚本目录约定落盘并随仓提交（无既有约定再新建，如 `scripts/`），一次性临时脚本落 `.weave/tmp/`（已被 weave 排除，不进版本管理、不污染 `git status`，init 预建目录），已有脚本或 CLI 能做的直接调用；超级代理仓按自身规范落 `projects/<项目>/.tmp/`（通用脚本落 `projects/<项目>/scripts/`），协调者人设与托管 `.gitignore` 同步（`.weave/tmp/`、`projects/*/.tmp/`）；角色仓人设同步追加同款通用规则。

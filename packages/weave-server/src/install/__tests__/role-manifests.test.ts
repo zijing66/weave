@@ -38,10 +38,24 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(COORDINATOR_PERSONA).not.toContain('用户要你把内容转达给那个会话');
   });
 
+  it('派单归属：projects/<项目>/** 记录/测试归 <项目>，先调 resolve_task_project，new_session 带 taskPath', () => {
+    expect(COORDINATOR_PERSONA).toContain('resolve_task_project');
+    expect(COORDINATOR_PERSONA).toContain('projects/<项目>/**');
+    expect(COORDINATOR_PERSONA).toContain('taskPath');
+    const dispatch = COORDINATOR_SKILLS.find((s) => s.name === 'dispatch')?.body ?? '';
+    expect(dispatch).toContain('resolve_task_project');
+    expect(dispatch).toContain('taskPath');
+    expect(dispatch).toContain('不归** superagent');
+  });
+
   it('COORDINATOR_PERSONA：临时脚本落 projects/<项目>/.tmp/，通用脚本落 scripts/ 并优先调已有脚本', () => {
     expect(COORDINATOR_PERSONA).toContain('projects/<项目>/.tmp/');
     expect(COORDINATOR_PERSONA).toContain('projects/<项目>/scripts/');
     expect(COORDINATOR_PERSONA).toContain('不另写临时脚本');
+  });
+
+  it('COORDINATOR_PERSONA：超级代理仓自己的会话只从前台手动创建', () => {
+    expect(COORDINATOR_PERSONA).toContain('超级代理仓自己的会话只从前台手动创建');
   });
 
   it('派单允许目标会话按需派多个子 agent 并行（视任务而定，非强制）', () => {

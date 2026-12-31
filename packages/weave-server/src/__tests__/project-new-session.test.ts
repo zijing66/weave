@@ -30,6 +30,7 @@ describe('POST /projects/:id/new-session', () => {
   /** 临时项目目录清单（afterAll 统一清）。 */
   const tmpDirs: string[] = [];
   let hooksTmp: string;
+  let saRoot: string;
 
   const post = (url: string, body?: unknown): Promise<Response> =>
     fetch(`http://127.0.0.1:${port}${url}`, {
@@ -79,12 +80,15 @@ describe('POST /projects/:id/new-session', () => {
     // 真 deliverer（临时 hooksDir）：起点候选落盘的断言面
     hooksTmp = await mkdtemp(path.join(tmpdir(), 'weave-new-session-hooks-'));
     tmpDirs.push(hooksTmp);
+    saRoot = await mkdtemp(path.join(tmpdir(), 'weave-new-session-sa-root-'));
+    tmpDirs.push(saRoot);
     server = createWeaveServer({
       projects,
       port: 0,
       harnesses: createRuntimeRegistry(),
       opener,
       hooksDir: hooksTmp, // worktree 登记落盘的断言面（同起点候选口径）
+      superagentRoot: saRoot,
       messageDeliverer: new MessageDeliverer({
         sessions: new SessionRepository(db),
         projects,
@@ -125,6 +129,50 @@ describe('POST /projects/:id/new-session', () => {
 
   it('未知项目 404', async () => {
     expect((await post('/projects/9999/new-session')).status).toBe(404);
+  });
+
+  it('taskPath 归属校验：superagent 记录区 projects/<项目>/** 归 <项目>，传给 superagent 项目 409 拒建', async () => {
+    const recDir = path.join(saRoot, 'projects', 'new-session-test');
+    await mkdir(path.join(recDir, '标准测试'), { recursive: true });
+    await writeFile(path.join(recDir, '.project-id'), `${projectId}\n`, 'utf-8');
+    const taskPath = path.join(recDir, '标准测试', 'run.mjs');
+    const saId = projects.register({
+      path: saRoot,
+      name: 'weave-sa',
+      token: 'sa-root-token',
+      source: 'init',
+      superagent: true,
+    }).id;
+    const before = runCalls.length;
+    const wrong = await post(`/projects/${saId}/new-session`, { taskPath });
+    expect(wrong.status).toBe(409);
+    expect(((await wrong.json()) as { error: string }).error).toContain(`projectId ${projectId}`);
+    expect(runCalls).toHaveLength(before);
+    const right = await post(`/projects/${projectId}/new-session`, { taskPath });
+    expect(right.status).toBe(200);
+    expect(runCalls.slice(before).map((c) => c.argv)).toEqual([['claude']]);
+  });
+
+  it('超级代理项目：MCP/联邦自动创建 409，前台手动创建照常', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'weave-new-session-sa-'));
+    tmpDirs.push(dir);
+    await mkdir(path.join(dir, '.weave'), { recursive: true });
+    await writeFile(path.join(dir, '.weave', 'config.yaml'), 'initVersion: 0.1.0\nharnesses: ["claude"]\n', 'utf-8');
+    const id = projects.register({
+      path: dir,
+      name: 'sa-new-session',
+      token: 'sa-new-session-token',
+      source: 'init',
+      superagent: true,
+    }).id;
+    const before = runCalls.length;
+    const auto = await post(`/projects/${id}/new-session`, { __viaMcp: true });
+    expect(auto.status).toBe(409);
+    expect(((await auto.json()) as { error: string }).error).toContain('manually');
+    expect(runCalls).toHaveLength(before);
+    const manual = await post(`/projects/${id}/new-session`);
+    expect(manual.status).toBe(200);
+    expect(runCalls.slice(before).map((c) => c.argv)).toEqual([['claude']]);
   });
 
   it('body 指定已接入的 harness：起它', async () => {

@@ -445,6 +445,7 @@ describe('MCP 注册表', () => {
     expect(PROJECTS_TOOLS.map((t) => t.name)).toEqual([
       'list_projects',
       'get_project',
+      'resolve_task_project',
       'get_config_catalog',
       'get_config',
       'set_config',
@@ -768,6 +769,7 @@ describe('MCP 注册表', () => {
     const PROJECT_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
       list_projects: {},
       get_project: { projectId },
+      resolve_task_project: { path: projectDir },
       get_config_catalog: { harness: 'claude' },
       get_config: { harness: 'claude', file: 'project', projectId },
       set_config: { harness: 'claude', file: 'project', projectId, values: {} },

@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { generateToken } from '../daemon/auth.js';
+import { superagentRecordDirSlug } from '../daemon/task-project.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { OrchestrationRepository } from '../repositories/orchestrations.js';
 import { projectKey } from '../repositories/projects.js';
@@ -562,7 +563,7 @@ export async function syncProjectDirs(projects: ProjectRepository, root?: string
   }
   for (const p of projects.list()) {
     if (p.archivedAt || p.hidden || p.superagent) continue;
-    const slug = p.name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || `project-${p.id}`;
+    const slug = superagentRecordDirSlug(p.name, p.id);
     const dir = path.join(base, slug);
     try {
       await stat(dir);

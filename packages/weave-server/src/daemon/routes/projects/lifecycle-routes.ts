@@ -10,6 +10,7 @@ import { hooksRoot } from '../../../hooks/mirror.js';
 import { withProjectHarnessesPeek } from '../../project-harnesses.js';
 import { getUploadsDir } from '../../../db/paths.js';
 import { removeProjectFileIndex } from '../../project-file-service.js';
+import { resolveTaskProject } from '../../task-project.js';
 import type { ProjectStorage } from './storage.js';
 
 /**
@@ -27,6 +28,17 @@ export async function handleProjectLifecycleRoutes(
     sendJson(res, 200, {
       projects: await withProjectHarnessesPeek(deps.projects.list(), deps.harnesses, refresh),
     });
+    return true;
+  }
+
+  // 任务归属解析：projects/<项目>/** 归 <项目>，超级代理仓其余路径归 superagent。
+  if (pathname === '/projects/resolve-task-project' && req.method === 'GET') {
+    const targetPath = new URL(req.url ?? '/', 'http://local').searchParams.get('path') ?? '';
+    if (!targetPath || !path.isAbsolute(targetPath)) {
+      sendJson(res, 400, { error: 'Invalid "path" (absolute path required)' });
+      return true;
+    }
+    sendJson(res, 200, resolveTaskProject(deps.projects, targetPath, { superagentRoot: deps.superagentRoot }));
     return true;
   }
 

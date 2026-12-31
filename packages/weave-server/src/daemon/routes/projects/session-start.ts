@@ -11,6 +11,8 @@ import { scheduleBootstrapInjection, spawnHeadlessInstance } from '../../session
 import { readDaemonSettings } from '../../settings.js';
 import { PENDING_WT_PREFIX, createSessionWorktree, upsertWorktreeEntry } from '../../worktree.js';
 import { scheduleHideWindow } from './storage.js';
+import { callerAuthType } from '../../caller-scope.js';
+import { resolveTaskProject } from '../../task-project.js';
 
 /**
  * 按任务重命名（new-session 可选 title）：spawn 时 sessionId 未定（宿主自己生成）
@@ -72,7 +74,7 @@ function scheduleSessionTitleByKnownId(deps: WeaveServerDeps, sessionId: string,
  */
 export async function startSessionInProject(
   deps: WeaveServerDeps,
-  project: { id: number; name: string; path: string },
+  project: { id: number; name: string; path: string; superagent?: boolean },
   opts: {
     harness?: Harness;
     worktree?: boolean;
@@ -80,6 +82,8 @@ export async function startSessionInProject(
     title?: string;
     /** MCP/联邦链建的会话强制隐藏（调用方不在终端跟前）。 */
     viaMcp?: boolean;
+    /** 任务对象路径：给了就校验归属（projects/<项目>/** 归 <项目>），不符 409 拒建。 */
+    taskPath?: string;
     /** headless（B4）：Runtime Host 持 PTY 不开外部终端窗（Agent Runtime 域）。 */
     executionMode?: 'headless';
   },
@@ -87,6 +91,24 @@ export async function startSessionInProject(
   | { ok: true; command: string; cwd: string; worktree?: string; instanceId?: string }
   | { ok: false; status: number; error: string }
 > {
+  if (project.superagent && opts.viaMcp === true) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Superagent project sessions can only be created manually from the dashboard',
+    };
+  }
+  if (opts.taskPath !== undefined) {
+    const owner = resolveTaskProject(deps.projects, opts.taskPath, { superagentRoot: deps.superagentRoot });
+    if (!owner.ok) return { ok: false, status: 409, error: owner.message };
+    if (owner.projectId !== project.id) {
+      return {
+        ok: false,
+        status: 409,
+        error: `Task path belongs to project "${owner.projectName}" (projectId ${owner.projectId}, ${owner.reason}); create the session there`,
+      };
+    }
+  }
   const integrated = await projectHarnesses(project.path, deps.harnesses);
   if (opts.harness !== undefined && !integrated.some((h) => h.id === opts.harness)) {
     return { ok: false, status: 409, error: `Harness "${opts.harness}" is not integrated in this project` };
@@ -241,11 +263,21 @@ export async function handleProjectNewSessionRoute(
     sendJson(res, 404, { error: 'Project not found' });
     return true;
   }
-  let body: { harness?: unknown; worktree?: unknown; target?: unknown; title?: unknown; __viaMcp?: unknown; executionMode?: unknown };
+  if (project.superagent && callerAuthType() === 'project-token') {
+    sendJson(res, 409, {
+      error: 'Superagent project sessions can only be created manually from the dashboard',
+    });
+    return true;
+  }
+  let body: { harness?: unknown; worktree?: unknown; target?: unknown; title?: unknown; taskPath?: unknown; __viaMcp?: unknown; executionMode?: unknown };
   try {
     body = JSON.parse((await readBody(req)) || '{}') as { harness?: unknown; executionMode?: unknown };
   } catch {
     sendJson(res, 400, { error: 'Invalid JSON body' });
+    return true;
+  }
+  if (body.taskPath !== undefined && (typeof body.taskPath !== 'string' || !body.taskPath.trim())) {
+    sendJson(res, 400, { error: 'Invalid "taskPath" (non-empty string)' });
     return true;
   }
   if (body.title !== undefined && (typeof body.title !== 'string' || !body.title.trim())) {
@@ -276,6 +308,7 @@ export async function handleProjectNewSessionRoute(
     worktree: body.worktree === true,
     target: body.target as string | undefined,
     title: typeof body.title === 'string' ? body.title : undefined,
+    taskPath: typeof body.taskPath === 'string' ? body.taskPath : undefined,
     viaMcp: body.__viaMcp === true,
     executionMode: body.executionMode === 'headless' ? 'headless' : undefined,
   });
