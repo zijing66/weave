@@ -177,7 +177,7 @@ export class SessionRepository {
     }
     const rows = this.db
       .prepare(
-        `SELECT s.* FROM sessions s${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC LIMIT 200`,
+        `SELECT s.*, COALESCE(p.superagent, 0) AS project_superagent FROM sessions s LEFT JOIN projects p ON p.id = s.project_id${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC LIMIT 200`,
       )
       .all(...params);
     if (rows.length === 0) return [];
@@ -249,7 +249,10 @@ export class SessionRepository {
               ? Number(lastMessageEventId)
               : null,
           hasRun: lastUps != null || lastStop != null,
-          autoDeleteAt: autoDeleteAtOf(String(row.last_seen_at), lastUps == null, idleRetentionMs),
+          autoDeleteAt:
+            Number((row as { project_superagent?: unknown }).project_superagent ?? 0) === 1
+              ? null
+              : autoDeleteAtOf(String(row.last_seen_at), lastUps == null, idleRetentionMs),
           promptless: lastUps == null,
         };
         this.countsCache.set(sessionId, entry);
@@ -636,7 +639,7 @@ interface CountsCacheEntry {
   lastEventType: string | null;
   lastMessageEventId: number | null;
   hasRun: boolean;
-  autoDeleteAt: string;
+  autoDeleteAt: string | null;
   promptless: boolean;
 }
 

@@ -52,6 +52,15 @@ const ctx = (partial: Partial<Parameters<typeof memoryEvictionCandidatesOf>[1]> 
 });
 
 describe('memoryEvictionCandidatesOf（LRU + 保护条件）', () => {
+  it('超级代理项目会话不参与内存压力回收', () => {
+    const rows = [
+      session('old', 60),
+      session('sa', 120, { projectSuperagent: true }),
+    ];
+    const c = ctx({ liveness: new Map([...ctx().liveness, ['sa', true]]) });
+    expect(memoryEvictionCandidatesOf(rows, c).map((r) => r.sessionId)).toEqual(['old']);
+  });
+
   it('只取有活进程、超空闲保护窗的会话，并按最近活跃时间最旧在前', () => {
     const rows = [
       session('mid', 20),

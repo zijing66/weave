@@ -14,7 +14,7 @@ export const SWEEP_INTERVAL_MS = 5 * 60_000;
  * 转录探测这些重字段不该在每次刷新时白算。
  */
 export function isArchivedSession(
-  row: { sessionId: string; lastSeenAt: string; turnOpen?: boolean },
+  row: { sessionId: string; lastSeenAt: string; turnOpen?: boolean; projectSuperagent?: boolean },
   input: {
     days: number;
     now: number;
@@ -24,6 +24,7 @@ export function isArchivedSession(
   },
 ): boolean {
   return (
+    row.projectSuperagent !== true &&
     input.days > 0 &&
     input.now - Date.parse(row.lastSeenAt) > input.days * 86_400_000 &&
     row.turnOpen !== true &&
@@ -131,6 +132,7 @@ export class SessionSweeper {
      *  不吊 sweep 的同步路径）。 */
     const toArchiveClose: string[] = [];
     for (const row of rows) {
+      if (row.projectSuperagent === true) continue;
       const scheduled =
         scheduledIds?.has(row.sessionId) === true ||
         (this.deps.isScheduledAsync === undefined &&

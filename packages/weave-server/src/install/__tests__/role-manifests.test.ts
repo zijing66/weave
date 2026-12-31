@@ -44,6 +44,14 @@ describe('协调者人设与跨会话投递 skill 的等待纪律', () => {
     expect(COORDINATOR_PERSONA).toContain('不另写临时脚本');
   });
 
+  it('派单允许目标会话按需派多个子 agent 并行（视任务而定，非强制）', () => {
+    expect(COORDINATOR_PERSONA).toContain('自行派多个子 agent 并行推进');
+    expect(COORDINATOR_PERSONA).toContain('不强制每个会话都派子 agent');
+    const dispatch = COORDINATOR_SKILLS.find((s) => s.name === 'dispatch')?.body ?? '';
+    expect(dispatch).toContain('自行派多个子 agent 并行推进');
+    expect(dispatch).toContain('不强制每个会话都派子 agent');
+  });
+
   it('协调者流水账按项目追加 projects/<项目>/ledger.jsonl，纪要仍用 Markdown', () => {
     expect(COORDINATOR_PERSONA).toContain('projects/<项目>/ledger.jsonl');
     expect(COORDINATOR_PERSONA).toContain('每个项目一份');

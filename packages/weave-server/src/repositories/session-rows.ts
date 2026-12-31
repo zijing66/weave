@@ -6,6 +6,8 @@ export interface SessionRow {
   /** 所属项目名/路径（GET /sessions 按 projectId 现算附加；仓储查询不填）。 */
   projectName?: string | null;
   projectPath?: string | null;
+  /** 所属项目是超级代理仓（listWithCounts 查询填充）——不自动回收、不收纳、不被内存压力淘汰。 */
+  projectSuperagent?: boolean;
   /** 已生效的自定义标题（hook sessionTitle / dashboard 改名落地后）。 */
   title: string | null;
   /** dashboard 改名待生效：下次 SessionStart(resume)/UserPromptSubmit 时经 hook 下发。 */
@@ -71,6 +73,9 @@ export function toSession(row: Record<string, unknown>): SessionRow {
     notifyTargets: parseTargets(row.notify_targets),
     lastReadEventId:
       row.last_read_event_id == null ? null : Number(row.last_read_event_id),
+    ...(row.project_superagent != null
+      ? { projectSuperagent: Number(row.project_superagent) === 1 }
+      : {}),
   };
 }
 

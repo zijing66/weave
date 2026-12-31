@@ -14,7 +14,7 @@ import type { SessionRow } from '../repositories/session-rows.js';
  * 同一「最近活动」口径）从最久未活跃的已开启会话开始关闭终端进程，释放会话进程树
  * 及其 MCP 子进程；会话行与对话保留，之后可照常 resume。
  *
- * 保护条件：回合开着（turnOpen）、有运行中的子 agent / 后台 shell / workflow、
+ * 保护条件：超级代理项目会话（不自动回收）、回合开着（turnOpen）、有运行中的子 agent / 后台 shell / workflow、
  * 有待答问题、有运行中的派发、带定时任务（cron）的会话、Web 终端正被客户端附着、
  * 对话页正在查看（在场心跳）、以及 minIdleMs 内刚有活动的会话不淘汰。压力态带
  * 迟滞：低于 low 进入，高于 high 退出；每轮按 maxEvictPerRound 限流、批次间
@@ -70,6 +70,7 @@ export function memoryEvictionCandidatesOf(
 ): SessionRow[] {
   return rows
     .filter((row) => {
+      if (row.projectSuperagent === true) return false;
       if (ctx.liveness.get(row.sessionId) !== true) return false;
       if (isActiveSession(row.sessionId, ctx, row.turnOpen)) return false;
       const seen = Date.parse(row.lastSeenAt);

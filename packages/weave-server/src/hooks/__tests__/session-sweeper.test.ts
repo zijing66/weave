@@ -150,6 +150,49 @@ describe('SessionSweeper.sweep', () => {
     expect(hourLater.sweep()).toBe(0);
   });
 
+  it('超级代理项目会话不自动回收：不过期删除、不收纳、不归档关 pane，autoDeleteAt 为 null', () => {
+    const sa = new ProjectRepository(db).register({
+      path: '/sa',
+      name: 'sa',
+      token: 't2',
+      source: 'init',
+      superagent: true,
+    }).id;
+    sessions.touch('sa-old', sa);
+    events.insert({
+      projectId: sa,
+      source: 'claude',
+      eventType: 'UserPromptSubmit',
+      sessionId: 'sa-old',
+      payload: '{}',
+    });
+    age('sa-old', IDLE_MS + 60_000);
+    const row = sessions.listWithCounts().find((s) => s.sessionId === 'sa-old')!;
+    expect(row.projectSuperagent).toBe(true);
+    expect(row.autoDeleteAt).toBeNull();
+    const closePane = vi.fn(async () => ({}));
+    const sweeper = new SessionSweeper({
+      sessions,
+      events,
+      dispatches,
+      archiveCloser: { closePane },
+      archiveDays: 5,
+      livenessOf: () => new Map([['sa-old', true]]),
+    });
+    expect(sweeper.sweep()).toBe(0);
+    expect(sessions.getBySessionId('sa-old')).toBeDefined();
+    expect(closePane).not.toHaveBeenCalled();
+    expect(
+      isArchivedSession(row, {
+        days: 5,
+        now: Date.now(),
+        pidAlive: true,
+        pendingIds: new Set(),
+        busyIds: new Set(),
+      }),
+    ).toBe(false);
+  });
+
   it('带定时任务的会话不被过期清理删除，也不被归档自动关 pane', () => {
     seed('cron-expire', ['SessionStart', 'UserPromptSubmit', 'Stop']);
     age('cron-expire', IDLE_MS + 60_000);
