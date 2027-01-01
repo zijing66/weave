@@ -509,6 +509,7 @@ export async function discoverPreviewTargets(
     const key = `pid:${w.pid}:${w.id}`;
     if (windowKeys.has(key)) continue;
     windowKeys.add(key);
+    const startedAt = byPid.get(w.pid)?.startedAt;
     out.push({
       kind: 'pid',
       key,
@@ -516,6 +517,7 @@ export async function discoverPreviewTargets(
       pid: w.pid,
       windowId: w.id,
       origin: w.origin,
+      ...(startedAt !== undefined ? { startedAt } : {}),
       ...(w.minimized
         ? { minimized: true }
         : w.capturable === false
@@ -535,7 +537,17 @@ export async function discoverPreviewTargets(
     for (const hit of probed) {
       if (!hit) continue;
       const url = `http://127.0.0.1:${hit.port}/`;
-      out.push({ kind: 'url', key: `url:${url}`, label: url, pid: hit.pid, port: hit.port, url, origin: 'weave' });
+      const startedAt = byPid.get(hit.pid)?.startedAt;
+      out.push({
+        kind: 'url',
+        key: `url:${url}`,
+        label: url,
+        pid: hit.pid,
+        port: hit.port,
+        url,
+        origin: 'weave',
+        ...(startedAt !== undefined ? { startedAt } : {}),
+      });
     }
   }
   return out;

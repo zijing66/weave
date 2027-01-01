@@ -56,13 +56,6 @@ function nativePath(raw: string): string {
   return /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw;
 }
 
-const META_COL_W = 206;
-const MIN_NAME_COL_W = 180;
-
-function rowMinWidth(depth: number): number {
-  return 6 + depth * 12 + 18 + MIN_NAME_COL_W + META_COL_W;
-}
-
 function IndentGuides({ depth }: { depth: number }) {
   return (
     <>
@@ -370,23 +363,22 @@ export function OutputsPanel({
         key={artifact.artifactId}
         onContextMenu={openArtifactContextMenu(artifact)}
         className="border-b border-edge/[0.04] text-11"
-        style={{ minWidth: rowMinWidth(depth) }}
       >
         <div className="group flex w-full items-center hover:bg-edge/[0.04]">
-          <div className="relative flex min-w-0 flex-1 items-center gap-1 py-1.5" style={{ paddingLeft: 6 + depth * 12 }}>
+          <div className="relative flex shrink-0 items-center gap-1 py-1.5" style={{ paddingLeft: 6 + depth * 12 }}>
             <IndentGuides depth={depth} />
             <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
             <button
               type="button"
               data-artifact-id={artifact.artifactId}
               onClick={() => openArtifact(artifact.artifactId)}
-              className="min-w-0 flex-1 truncate rounded-sm text-left text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500/70"
+              className="w-[180px] shrink-0 truncate rounded-sm text-left text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500/70"
               title={artifact.name}
             >
               {artifact.name}
             </button>
           </div>
-          <div className="flex shrink-0 items-center gap-0.5 px-0.5 py-1.5">
+          <div className="sticky right-0 z-10 ml-auto flex shrink-0 items-center gap-0.5 bg-neutral-900 px-0.5 py-1.5">
             <span
               className={cn(
                 'inline-flex h-4 w-7 shrink-0 items-center justify-center truncate whitespace-nowrap rounded px-0.5 text-9 uppercase',
@@ -658,7 +650,7 @@ export function OutputsPanel({
           {(data.items.length > 0 || data.historyCount > 0) && (
             <div className="sticky top-0 z-20 flex h-6 w-full shrink-0 items-center border-b border-edge/[0.06] bg-neutral-950/90 text-9 text-neutral-500 backdrop-blur">
               <span className="min-w-0 flex-1 px-2">{t('tasks.outputsColumnName')}</span>
-              <div className="flex shrink-0 items-center gap-0.5 px-0.5">
+              <div className="sticky right-0 z-30 flex shrink-0 items-center gap-0.5 bg-neutral-950/90 px-0.5 backdrop-blur">
                 <span className="w-7 text-center">{t('tasks.outputsDetailsExt')}</span>
                 <span className="w-12 text-center">{t('tasks.outputsDetailsSize')}</span>
                 <Tooltip label={t('tasks.outputsSortTime')}>

@@ -1387,3 +1387,28 @@
     padding-right: 12px !important;
   }
 }
+
+@keyframes weave-marquee {
+  0%,
+  5% {
+    transform: translateX(0);
+  }
+  95%,
+  100% {
+    transform: translateX(var(--marquee-distance, 0px));
+  }
+}
+.weave-marquee {
+  animation-name: weave-marquee;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.weave-marquee-wrap:hover .weave-marquee,
+.weave-marquee-wrap:active .weave-marquee {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .weave-marquee {
+    animation: none !important;
+  }
+}

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { api, type PreviewCandidate } from '@/lib/api';
 import { subscribeHook } from '@/lib/sse';
 import type { ScreenTarget } from '@/components/popup/core/screen-target';
-import { targetKeyOf } from '@/components/popup/core/screen-target';
+import { baseTargetKeyOf, targetKeyOf } from '@/components/popup/core/screen-target';
 import { isPreviewTool, screenTargetOfCandidate } from './preview-target';
 
 const PREVIEW_ACTIVE_MS = 120_000;
@@ -143,6 +143,15 @@ export function useSessionPreviewTarget(sessionId: string): ScreenTarget | null 
     () => targets[sessionId] ?? null,
     () => null,
   );
+}
+
+export function useOpenSessionPreviewKeys(): readonly string[] {
+  const raw = useSyncExternalStore(
+    subscribe,
+    () => JSON.stringify([...new Set(Object.values(targets).map(baseTargetKeyOf))].sort()),
+    () => '[]',
+  );
+  return JSON.parse(raw) as string[];
 }
 
 export function getSessionPreviewTarget(sessionId: string): ScreenTarget | null {

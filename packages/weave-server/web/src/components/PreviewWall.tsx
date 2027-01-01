@@ -80,7 +80,10 @@ export function PreviewWall({ standalone = false }: { standalone?: boolean }) {
   });
 
   useEffect(() => {
-    if (standalone) return;
+    if (standalone) {
+      openPreviewWall();
+      return;
+    }
     ensureSessionPreviewWatch();
     return subscribeLifecycle((msg) => {
       if (msg.type !== 'focus-wall') return;
