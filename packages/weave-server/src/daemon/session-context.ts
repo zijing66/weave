@@ -366,7 +366,7 @@ export class SessionProjectContextService {
       if (params.expectedRevision !== 0) {
         return { ok: false, error: 'revision_conflict', currentRevision: 0 };
       }
-      if (params.hostProjectId == null || !params.harness) {
+      if (params.hostProjectId == null || params.harness == null) {
         return { ok: false, error: 'invalid', message: 'session has no context row' };
       }
       let ids: number[];

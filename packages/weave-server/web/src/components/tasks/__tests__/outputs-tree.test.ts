@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { SessionArtifact } from '@/lib/api';
 import {
   buildArtifactForest,
+  collapsedDirKey,
+  collectDirKeys,
   defaultCollapsedKeys,
   loadOutputsViewState,
   parseOutputsViewState,
@@ -34,6 +36,25 @@ describe('outputs tree default expansion', () => {
     expect(collapsed.has('/a/b')).toBe(false);
     expect(collapsed.has('/a/b/c')).toBe(false);
     expect(collapsed.has('/a/b/c/sub')).toBe(true);
+  });
+
+  it('折叠键按分组命名空间隔离：项目内外相同目录互不串扰', () => {
+    const project = buildArtifactForest([artifact('/shared/report.md')]);
+    const external = buildArtifactForest([artifact('/shared/other.md')]);
+    const keys = new Set<string>();
+    collectDirKeys(project, keys, (key) => collapsedDirKey('project', key));
+    collectDirKeys(external, keys, (key) => collapsedDirKey('external', key));
+    expect(keys.has(collapsedDirKey('project', '/shared'))).toBe(true);
+    expect(keys.has(collapsedDirKey('external', '/shared'))).toBe(true);
+    expect(keys.has('/shared')).toBe(false);
+    const defaults = defaultCollapsedKeys(
+      buildArtifactForest([artifact('/shared/report.md'), artifact('/shared/sub/deep.md')]),
+      false,
+      new Set<string>(),
+      (key) => collapsedDirKey('external', key),
+    );
+    expect(defaults.has(collapsedDirKey('external', '/shared/sub'))).toBe(true);
+    expect(defaults.has(collapsedDirKey('project', '/shared/sub'))).toBe(false);
   });
 });
 

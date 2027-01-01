@@ -258,6 +258,8 @@ export interface SessionContextProjectView {
 
 export interface SessionProjectContextView {
   state: 'unconfigured' | 'empty' | 'configured' | 'unsupported_version';
+  /** true = 普通项目会话的只读派生视图（当前项目即主项目，无关联项目）。 */
+  derived?: boolean;
   revision: number;
   updatedAt: string | null;
   effectiveAt: string | null;

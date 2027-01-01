@@ -42,6 +42,7 @@ function contextView(
   if (!row || state === 'unconfigured') {
     return {
       state: 'unconfigured',
+      derived: false,
       revision: 0,
       updatedAt: null,
       effectiveAt: null,
@@ -53,6 +54,7 @@ function contextView(
   }
   return {
     state,
+    derived: false,
     revision: row.revision,
     updatedAt: row.updatedAt,
     effectiveAt: row.effectiveAt,
@@ -307,15 +309,48 @@ export async function handleSessionContextRoutes(
   const ctxMatch = pathname.match(/^\/sessions\/([^/]+)\/project-context$/);
   if (ctxMatch) {
     const sessionId = decodeURIComponent(ctxMatch[1]!);
-    const svc = requireService(res, deps);
-    if (!svc) return true;
-    const row = svc.raw(sessionId);
     const sessionHost = hostProjectOfSession(deps, sessionId);
+    const svc = deps.sessionContexts ?? null;
+    const row = svc?.raw(sessionId) ?? null;
     if (!row && !sessionHost) {
       sendJson(res, 404, { error: 'Session not found' });
       return true;
     }
     const hostProjectId = row?.hostProjectId ?? sessionHost!.projectId;
+    const host = deps.projects.getById(hostProjectId);
+    if (!host) {
+      sendJson(res, 404, { error: 'Project not found' });
+      return true;
+    }
+    if (host.superagent !== true) {
+      if (req.method !== 'GET') {
+        sendJson(res, 409, { error: 'project_context_unsupported' });
+        return true;
+      }
+      if (!projectInScope(hostProjectId)) {
+        sendJson(res, 403, { error: 'project_context_forbidden' });
+        return true;
+      }
+      const projectId = sessionHost?.projectId ?? row?.hostProjectId ?? null;
+      const project = projectId != null ? deps.projects.getById(projectId) : undefined;
+      const primary = project ? projectViewOf(deps, project.id) : null;
+      sendJson(res, 200, {
+        state: primary ? 'configured' : 'empty',
+        derived: true,
+        revision: 0,
+        updatedAt: null,
+        effectiveAt: null,
+        primary,
+        projects: [],
+        mirrorError: null,
+        lifecycle: null,
+      });
+      return true;
+    }
+    if (!svc) {
+      sendJson(res, 503, { error: 'Session context subsystem unavailable' });
+      return true;
+    }
     if (!rejectSessionContextHost(res, deps, hostProjectId, sessionId, svc)) return true;
 
     if (req.method === 'GET') {
@@ -390,13 +425,13 @@ export async function handleSessionContextRoutes(
           return true;
         }
       }
-      const harness = row?.harness ?? sessionHost?.harness ?? null;
+      const harness = row?.harness ?? sessionHost?.harness ?? '';
       const saved = svc.saveProjectIds({
         sessionId,
         expectedRevision: obj.revision,
         projectIds,
         ...(row ? {} : { hostProjectId }),
-        ...(row ? {} : { harness: harness ?? '' }),
+        ...(row ? {} : { harness }),
       });
       if (!saved.ok) {
         if (saved.error === 'revision_conflict') {

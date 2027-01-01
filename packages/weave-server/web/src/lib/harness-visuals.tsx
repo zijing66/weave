@@ -63,6 +63,8 @@ function CodexMark({ className }: { className?: string }) {
 export interface HarnessVisual {
   /** AgentBadge 描边色板（border + bg + text）。 */
   badge: string;
+  /** 会话卡片元信息斜角角标底色（随 harness；深浅主题均保持高对比）。 */
+  corner: string;
   /** 来源徽标配色（日志/事件链）。 */
   source: string;
   /** 会话状态图标（lucide 图标，或本文件内的 harness 专属 SVG 标记）。 */
@@ -82,6 +84,7 @@ export interface HarnessVisual {
 export const HARNESS_VISUALS = {
   claude: {
     badge: 'border-orange-800/50 bg-orange-900/40 text-orange-300',
+    corner: 'bg-orange-500',
     source: 'bg-orange-900/40 text-orange-300',
     icon: Asterisk,
     iconRunning: 'text-orange-400',
@@ -91,6 +94,7 @@ export const HARNESS_VISUALS = {
   },
   codex: {
     badge: 'border-cyan-800/50 bg-cyan-900/40 text-cyan-300',
+    corner: 'bg-cyan-400',
     source: 'bg-cyan-900/40 text-cyan-300',
     icon: CodexMark,
     iconRunning: 'text-cyan-400',
@@ -100,6 +104,7 @@ export const HARNESS_VISUALS = {
   },
   antigravity: {
     badge: 'border-blue-800/50 bg-blue-900/40 text-blue-300',
+    corner: 'bg-blue-500',
     source: 'bg-blue-900/40 text-blue-300',
     icon: AntigravityMark,
     runningIcon: AntigravityColorMark,
@@ -113,6 +118,7 @@ export const HARNESS_VISUALS = {
 /** 未知 styleToken 的通用降级（中性色、通用 spinner）。 */
 export const HARNESS_VISUAL_FALLBACK: HarnessVisual = {
   badge: 'border-neutral-700/50 bg-neutral-800/40 text-neutral-300',
+  corner: 'bg-neutral-400',
   source: 'bg-neutral-800 text-neutral-400',
   icon: Loader2,
   iconRunning: 'text-orange-400',

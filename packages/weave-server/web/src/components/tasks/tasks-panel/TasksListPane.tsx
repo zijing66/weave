@@ -222,7 +222,6 @@ export function TasksListPane({
           <SessionList
             sessions={visibleSessions}
             statuses={statuses}
-            superagent={superagent}
             selectedId={selectedId}
             highlightId={highlightId}
             onSelect={onSelect}

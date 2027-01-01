@@ -147,9 +147,21 @@ describe('会话跨项目元信息路由与 new-session 接入', () => {
       body: { revision: 1, projectIds: [primary.id] },
     });
     expect(includesPrimary.status).toBe(400);
-    // 普通项目会话 409
+    // 普通项目会话：GET 返回只读派生视图（当前项目即项目），PUT 仍 409
     sessions.touch('s-ordinary', ordinary.id);
-    const unsupported = await call('/sessions/s-ordinary/project-context');
+    const ordinaryView = await call('/sessions/s-ordinary/project-context');
+    expect(ordinaryView.status).toBe(200);
+    expect(ordinaryView.body).toMatchObject({
+      state: 'configured',
+      derived: true,
+      revision: 0,
+      projects: [],
+      primary: { id: ordinary.id, name: 'ordinary', available: true },
+    });
+    const unsupported = await call('/sessions/s-ordinary/project-context', {
+      method: 'PUT',
+      body: { revision: 0, projectIds: [] },
+    });
     expect(unsupported.status).toBe(409);
     expect(unsupported.body.error).toBe('project_context_unsupported');
     // project-token 写权限 / scope
@@ -248,6 +260,40 @@ describe('会话跨项目元信息路由与 new-session 接入', () => {
     expect((await call('/session-context/operations/unknown')).body).toMatchObject({
       state: 'precreated',
     });
+  });
+
+  it('历史超级代理会话无 context 行：GET unconfigured rev0，首次 PUT revision0 建行关联关联项目；无 harness 事件也能建', async () => {
+    sessions.touch('s-legacy', host.id);
+    events.insert({
+      projectId: host.id,
+      source: 'claude',
+      eventType: 'SessionStart',
+      sessionId: 's-legacy',
+      payload: '{}',
+    });
+    const before = await call('/sessions/s-legacy/project-context');
+    expect(before.status).toBe(200);
+    expect(before.body).toMatchObject({ state: 'unconfigured', revision: 0, primary: null, projects: [] });
+    const saved = await call('/sessions/s-legacy/project-context', {
+      method: 'PUT',
+      body: { revision: 0, projectIds: [related.id, ordinary.id] },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      state: 'configured',
+      revision: 1,
+      primary: null,
+    });
+    expect(saved.body.projects.map((p: { id: number }) => p.id)).toEqual([related.id, ordinary.id]);
+    // 没有 hook 事件、harness 未知的历史会话同样可经 agent 首次关联（harness 存空串）
+    sessions.touch('s-legacy-noevents', host.id);
+    const noEvents = await call('/sessions/s-legacy-noevents/project-context', {
+      method: 'PUT',
+      body: { revision: 0, projectIds: [related.id] },
+    });
+    expect(noEvents.status).toBe(200);
+    expect(noEvents.body.projects.map((p: { id: number }) => p.id)).toEqual([related.id]);
+    expect(contextSvc.get('s-legacy-noevents')?.harness).toBe('');
   });
 
   it('consider：决策模型阈值自动加入 / 跳过 / 中间带，CAS 写入并返回结果', async () => {

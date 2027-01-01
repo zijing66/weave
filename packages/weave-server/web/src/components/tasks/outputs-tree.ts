@@ -2,7 +2,7 @@ import { File, FileSpreadsheet, FileText, FileType, Presentation } from 'lucide-
 import type { SessionArtifact } from '@/lib/api';
 import { COARSE_RANGE_KEYS, type CoarseRangeKey } from './time-range';
 
-const COLLAPSED_STORAGE_PREFIX = 'weave:outputs-tree:v1:';
+const COLLAPSED_STORAGE_PREFIX = 'weave:outputs-tree:v2:';
 const VIEW_STORAGE_PREFIX = 'weave:outputs-view:v1:';
 
 export type OutputsSortMode = 'default' | 'asc' | 'desc';
@@ -149,23 +149,37 @@ export function buildArtifactForest(items: SessionArtifact[]): DirNode[] {
   return list;
 }
 
-export function collectDirKeys(nodes: readonly DirNode[], out: Set<string>): void {
+/** 折叠态按树分组（项目内 / 项目外 / 历史）分账：同一绝对目录在两棵树里各自展开。 */
+export function collapsedDirKey(group: string, dirKey: string): string {
+  return `${group}\u0000${dirKey}`;
+}
+
+export function collectDirKeys(
+  nodes: readonly DirNode[],
+  out: Set<string>,
+  keyOf: (key: string) => string = (key) => key,
+): void {
   for (const node of nodes) {
-    out.add(node.key);
-    collectDirKeys([...node.dirs.values()], out);
+    out.add(keyOf(node.key));
+    collectDirKeys([...node.dirs.values()], out, keyOf);
   }
 }
 
 /** 默认只展开到第一层直接含文件的目录：其下所有子目录折叠。 */
-export function defaultCollapsedKeys(nodes: readonly DirNode[], underFileDir = false, out = new Set<string>()): Set<string> {
+export function defaultCollapsedKeys(
+  nodes: readonly DirNode[],
+  underFileDir = false,
+  out = new Set<string>(),
+  keyOf: (key: string) => string = (key) => key,
+): Set<string> {
   for (const node of nodes) {
     if (underFileDir) {
-      out.add(node.key);
-      for (const child of node.dirs.values()) defaultCollapsedKeys([child], true, out);
+      out.add(keyOf(node.key));
+      for (const child of node.dirs.values()) defaultCollapsedKeys([child], true, out, keyOf);
       continue;
     }
     const hasFiles = node.files.length > 0;
-    for (const child of node.dirs.values()) defaultCollapsedKeys([child], hasFiles, out);
+    for (const child of node.dirs.values()) defaultCollapsedKeys([child], hasFiles, out, keyOf);
   }
   return out;
 }

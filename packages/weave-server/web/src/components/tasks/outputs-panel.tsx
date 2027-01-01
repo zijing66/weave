@@ -19,6 +19,7 @@ import { exportMarkdownArtifactHtml } from './outputs-export';
 import { ArtifactDetail } from './output-detail';
 import {
   buildArtifactForest,
+  collapsedDirKey,
   collectDirKeys,
   compactStamp,
   defaultCollapsedKeys,
@@ -181,7 +182,14 @@ export function OutputsPanel({
   useEffect(() => {
     if (!data || defaultCollapsedFor.current === sessionId) return;
     defaultCollapsedFor.current = sessionId;
-    setCollapsed(defaultCollapsedKeys(buildArtifactForest([...data.items, ...(data.history ?? [])])));
+    const defaults = new Set<string>();
+    const addDefaults = (items: SessionArtifact[], group: string): void => {
+      defaultCollapsedKeys(buildArtifactForest(items), false, defaults, (key) => collapsedDirKey(group, key));
+    };
+    addDefaults(data.items.filter((a) => a.scope === 'project'), 'project');
+    addDefaults(data.items.filter((a) => a.scope === 'external'), 'external');
+    addDefaults(data.history ?? [], 'history');
+    setCollapsed(defaults);
   }, [data, sessionId]);
 
   useEffect(() => {
@@ -189,7 +197,9 @@ export function OutputsPanel({
     const history = historyQuery.data?.history ?? data?.history;
     if (!history || historyCollapsedFor.current === sessionId) return;
     historyCollapsedFor.current = sessionId;
-    const defaults = defaultCollapsedKeys(buildArtifactForest(history));
+    const defaults = defaultCollapsedKeys(buildArtifactForest(history), false, new Set<string>(), (key) =>
+      collapsedDirKey('history', key),
+    );
     if (defaults.size > 0) setCollapsed((prev) => new Set([...prev, ...defaults]));
   }, [historyOpen, filtering, historyQuery.data, data, sessionId]);
 
@@ -489,8 +499,9 @@ export function OutputsPanel({
   const compareTime = (a: number, b: number): number =>
     timeSort === 'asc' ? a - b : b - a;
 
-  const renderNode = (node: DirNode, depth: number): ReactElement => {
-    const open = !collapsed.has(node.key);
+  const renderNode = (node: DirNode, depth: number, group: string): ReactElement => {
+    const collapseKey = collapsedDirKey(group, node.key);
+    const open = !collapsed.has(collapseKey);
     const dirs = [...node.dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
     const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
     const children: Array<{ key: string; at: number; name: string; node: ReactElement }> = !open
@@ -501,7 +512,7 @@ export function OutputsPanel({
               key: `d:${child.key}`,
               at: 0,
               name: child.name,
-              node: renderNode(child, depth + 1),
+              node: renderNode(child, depth + 1, group),
             })),
             ...files.map((file) => ({
               key: `f:${file.artifactId}`,
@@ -515,7 +526,7 @@ export function OutputsPanel({
               key: `d:${child.key}`,
               at: nodeTime(child),
               name: child.name,
-              node: renderNode(child, depth + 1),
+              node: renderNode(child, depth + 1, group),
             })),
             ...files.map((file) => ({
               key: `f:${file.artifactId}`,
@@ -525,10 +536,10 @@ export function OutputsPanel({
             })),
           ].sort((a, b) => compareTime(a.at, b.at) || a.name.localeCompare(b.name));
     return (
-      <li key={node.key} className="list-none">
+      <li key={collapseKey} className="list-none">
         <button
           type="button"
-          onClick={() => toggleDir(node.key)}
+          onClick={() => toggleDir(collapseKey)}
           onContextMenu={openDirContextMenu(node)}
           className="relative flex w-max min-w-0 items-center gap-1 py-1 pr-2 text-left text-10 text-neutral-400 hover:bg-edge/[0.04]"
           style={{ paddingLeft: 6 + depth * 12 }}
@@ -551,23 +562,25 @@ export function OutputsPanel({
     );
   };
 
-  const renderTree = (items: SessionArtifact[]): ReactElement | null => {
+  const renderTree = (items: SessionArtifact[], group: string): ReactElement | null => {
     const roots = buildArtifactForest(items);
     const sorted = [...roots].sort((a, b) => {
       if (timeSort === 'default') return a.name.localeCompare(b.name);
       return compareTime(nodeTime(a), nodeTime(b)) || a.name.localeCompare(b.name);
     });
-    return sorted.length > 0 ? <ul className="m-0 list-none p-0">{sorted.map((root) => renderNode(root, 0))}</ul> : null;
+    return sorted.length > 0 ? (
+      <ul className="m-0 list-none p-0">{sorted.map((root) => renderNode(root, 0, group))}</ul>
+    ) : null;
   };
 
-  const renderGroup = (title: string, items: SessionArtifact[]): ReactElement | null => {
+  const renderGroup = (title: string, items: SessionArtifact[], group: string): ReactElement | null => {
     if (items.length === 0) return null;
     return (
       <div>
         <div className="sticky top-6 z-10 flex items-center gap-1 bg-neutral-950/90 px-2 py-1 text-10 font-medium text-neutral-400 backdrop-blur">
           {title} ({items.length})
         </div>
-        {renderTree(items)}
+        {renderTree(items, group)}
       </div>
     );
   };
@@ -597,8 +610,9 @@ export function OutputsPanel({
               type="button"
               onClick={() => {
                 const keys = new Set<string>();
-                collectDirKeys(buildArtifactForest(filteredItems), keys);
-                collectDirKeys(buildArtifactForest(historyItems), keys);
+                collectDirKeys(buildArtifactForest(projectItems), keys, (key) => collapsedDirKey('project', key));
+                collectDirKeys(buildArtifactForest(externalItems), keys, (key) => collapsedDirKey('external', key));
+                collectDirKeys(buildArtifactForest(historyItems), keys, (key) => collapsedDirKey('history', key));
                 setCollapsed(keys);
               }}
               className="shrink-0 rounded px-1.5 py-0.5 text-10 text-neutral-400 hover:bg-edge/[0.08] hover:text-neutral-200"
@@ -698,8 +712,8 @@ export function OutputsPanel({
               </div>
             </div>
           )}
-          {renderGroup(t('tasks.outputsProject'), projectItems)}
-          {renderGroup(t('tasks.outputsExternal'), externalItems)}
+          {renderGroup(t('tasks.outputsProject'), projectItems, 'project')}
+          {renderGroup(t('tasks.outputsExternal'), externalItems, 'external')}
           {(data.historyCount > 0 || historyItems.length > 0) && (
             <div className="mt-1">
               <button
@@ -715,7 +729,7 @@ export function OutputsPanel({
                   {historyQuery.isPending ? (
                     <p className="px-3 py-2 text-10 text-neutral-500">{t('tasks.outputsLoading')}</p>
                   ) : (
-                    renderTree(historyItems)
+                    renderTree(historyItems, 'history')
                   )}
                 </div>
               )}
