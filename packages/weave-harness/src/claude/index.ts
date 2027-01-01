@@ -84,6 +84,8 @@ export {
   claudeLivenessById,
   claudeLiveInstances,
   parseClaudeSessionReg,
+  setClaudeProcStartProbeForTest,
+  setClaudeProcStartSnapshotForTest,
   pidAlive,
   pidAliveOf,
   CLAUDE_REG_GRACE_MS,

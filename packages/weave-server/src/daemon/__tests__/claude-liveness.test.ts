@@ -8,6 +8,7 @@ import {
   claudeLivenessById,
   claudeLiveInstances,
   parseClaudeSessionReg,
+  setClaudeProcStartSnapshotForTest,
   pidAlive,
   pidAliveOf,
   LivenessMap,
@@ -125,6 +126,23 @@ describe('claudeLivenessById', () => {
       expect(instances.get('order-1')).toEqual([children[1].pid!, children[0].pid!, process.pid]);
     } finally {
       for (const c of children) c.kill();
+    }
+  });
+
+  it('procStart 不匹配（PID 复用）→ 判死；匹配或取不到探针 → 照常活着', () => {
+    writeFileSync(
+      join(dir, `${process.pid}.json`),
+      JSON.stringify({ pid: process.pid, sessionId: 'pid-reuse', procStart: '111' }),
+    );
+    expect(claudeLivenessById(dir).get('pid-reuse')).toBe(true);
+    setClaudeProcStartSnapshotForTest(new Map([[process.pid, '222']]));
+    try {
+      expect(claudeLivenessById(dir).get('pid-reuse')).toBe(false);
+      expect(claudeLiveInstances(dir).get('pid-reuse')).toBeUndefined();
+      setClaudeProcStartSnapshotForTest(new Map([[process.pid, '111']]));
+      expect(claudeLivenessById(dir).get('pid-reuse')).toBe(true);
+    } finally {
+      setClaudeProcStartSnapshotForTest(null);
     }
   });
 

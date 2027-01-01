@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LivenessSurface } from '../driver.js';
@@ -25,6 +26,8 @@ export interface ClaudeSessionReg {
   sessionId: string;
   /** 宿主起进程的时刻（ms epoch）；双开挤掉闸按它定先来后到。 */
   startedAt?: number;
+  /** 进程创建时间（Windows FILETIME ticks），用于识别 PID 被复用。 */
+  procStart?: string;
 }
 
 /** 解析一个登记文件；坏输入 null。 */
@@ -35,13 +38,20 @@ export function parseClaudeSessionReg(jsonText: string): ClaudeSessionReg | null
   } catch {
     return null;
   }
-  const reg = raw as { pid?: unknown; sessionId?: unknown; startedAt?: unknown };
+  const reg = raw as { pid?: unknown; sessionId?: unknown; startedAt?: unknown; procStart?: unknown };
   if (typeof reg?.pid !== 'number' || !Number.isInteger(reg.pid) || reg.pid < 0) return null;
   if (typeof reg.sessionId !== 'string' || !reg.sessionId) return null;
+  const procStart =
+    typeof reg.procStart === 'string' && reg.procStart
+      ? reg.procStart
+      : typeof reg.procStart === 'number' && Number.isFinite(reg.procStart)
+        ? String(reg.procStart)
+        : undefined;
   return {
     pid: reg.pid,
     sessionId: reg.sessionId,
     ...(typeof reg.startedAt === 'number' ? { startedAt: reg.startedAt } : {}),
+    ...(procStart ? { procStart } : {}),
   };
 }
 
@@ -53,6 +63,120 @@ export function pidAlive(pid: number): boolean {
   } catch (e) {
     return (e as NodeJS.ErrnoException).code !== 'ESRCH';
   }
+}
+
+/** 进程创建时间快照：pid → StartTime FILETIME；同一拍查得到才可比。 */
+interface ProcStartSnapshot {
+  at: number;
+  /** 探针成功才可信；失败保留旧快照，不据此判死。 */
+  ok: boolean;
+  seen: Map<number, string>;
+}
+
+const PROC_START_TTL_MS = 15_000;
+let procStartSnapshot: ProcStartSnapshot | null = null;
+let procStartProbe: Promise<void> | null = null;
+let procStartProbeImpl: ((pids: number[]) => Promise<Map<number, string> | null>) | null = null;
+
+function probeProcStartWindows(pids: number[]): Promise<Map<number, string> | null> {
+  if (process.platform !== 'win32' || pids.length === 0) return Promise.resolve(null);
+  const script =
+    "$ErrorActionPreference='SilentlyContinue';" +
+    `Get-Process -Id ${pids.join(',')} | ForEach-Object {` +
+    'try { "$($_.Id) $($_.StartTime.ToFileTime())" } catch {} }';
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
+    );
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill();
+      resolve(null);
+    }, 4000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      out += d;
+    });
+    child.on('error', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        resolve(null);
+        return;
+      }
+      const seen = new Map<number, string>();
+      for (const line of out.split(/\r?\n/)) {
+        const m = line.trim().match(/^(\d+)\s+(\d+)$/);
+        if (m) seen.set(Number(m[1]), m[2]!);
+      }
+      resolve(seen);
+    });
+  });
+}
+
+function refreshProcStartSnapshot(pids: number[]): Promise<void> {
+  if (procStartProbe) return procStartProbe;
+  const impl = procStartProbeImpl ?? probeProcStartWindows;
+  procStartProbe = impl(pids)
+    .then((seen) => {
+      if (seen) procStartSnapshot = { at: Date.now(), ok: true, seen };
+    })
+    .catch(() => {})
+    .finally(() => {
+      procStartProbe = null;
+    });
+  return procStartProbe;
+}
+
+/**
+ * 注册表登记是否仍指向同一个进程：procStart 命中则对进程启动时间，不匹配
+ * 即判死（PID 被复用）；探针缺席/不可用/pid 不在快照里回落 kill 0。
+ */
+function regPidAlive(reg: ClaudeSessionReg, now = Date.now()): boolean {
+  if (!pidAlive(reg.pid)) return false;
+  if (!reg.procStart) return true;
+  const snap = procStartSnapshot;
+  if (!snap || !snap.ok || now - snap.at > PROC_START_TTL_MS) return true;
+  const actual = snap.seen.get(reg.pid);
+  if (actual === undefined) return true;
+  return actual === reg.procStart;
+}
+
+function ensureProcStartFresh(pids: number[]): void {
+  if (process.platform !== 'win32' || pids.length === 0 || procStartProbeImpl) return;
+  const snap = procStartSnapshot;
+  if (snap && Date.now() - snap.at < PROC_START_TTL_MS) return;
+  if (procStartProbe) return;
+  void refreshProcStartSnapshot(pids);
+}
+
+/** 测试注入：替换进程启动时间探针（null 复原）；返回当前快照清空。 */
+export function setClaudeProcStartProbeForTest(
+  impl: ((pids: number[]) => Promise<Map<number, string> | null>) | null,
+): void {
+  procStartProbeImpl = impl;
+  procStartSnapshot = null;
+  procStartProbe = null;
+}
+
+/** 测试注入：直接写入快照（模拟一次成功的探针）。 */
+export function setClaudeProcStartSnapshotForTest(
+  seen: Map<number, string> | null,
+  at = Date.now(),
+): void {
+  procStartSnapshot = seen ? { at, ok: true, seen } : null;
 }
 
 /**
@@ -72,7 +196,7 @@ export function claudeLivenessById(dir: string | null = null): LivenessMap {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new LivenessMap();
     return new LivenessMap([], false);
   }
-  const map = new LivenessMap();
+  const regs: ClaudeSessionReg[] = [];
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
     let text: string;
@@ -82,9 +206,13 @@ export function claudeLivenessById(dir: string | null = null): LivenessMap {
       continue;
     }
     const reg = parseClaudeSessionReg(text);
-    if (!reg) continue;
+    if (reg) regs.push(reg);
+  }
+  ensureProcStartFresh(regs.map((r) => r.pid));
+  const map = new LivenessMap();
+  for (const reg of regs) {
     // 同一会话可能有多行登记（Web 终端 + 外部终端双开）：任一活即算活。
-    if (pidAlive(reg.pid)) map.set(reg.sessionId, true);
+    if (regPidAlive(reg)) map.set(reg.sessionId, true);
     else if (!map.has(reg.sessionId)) map.set(reg.sessionId, false);
   }
   return map;
@@ -106,7 +234,7 @@ export function claudeLiveInstances(dir: string | null = null): Map<string, numb
   } catch {
     return out; // 读挂 = 空图（消费方按「查不到」处理，不告警）
   }
-  const entries = new Map<string, Array<{ pid: number; startedAt: number }>>();
+  const regs: ClaudeSessionReg[] = [];
   for (const name of names) {
     if (!/^\d+\.json$/.test(name)) continue;
     let text: string;
@@ -116,7 +244,12 @@ export function claudeLiveInstances(dir: string | null = null): Map<string, numb
       continue;
     }
     const reg = parseClaudeSessionReg(text);
-    if (!reg || !pidAlive(reg.pid)) continue;
+    if (reg) regs.push(reg);
+  }
+  ensureProcStartFresh(regs.map((r) => r.pid));
+  const entries = new Map<string, Array<{ pid: number; startedAt: number }>>();
+  for (const reg of regs) {
+    if (!regPidAlive(reg)) continue;
     const entry = { pid: reg.pid, startedAt: reg.startedAt ?? 0 };
     const list = entries.get(reg.sessionId);
     if (list) list.push(entry);
@@ -142,6 +275,25 @@ function defaultClaudeSessionsDir(): string | null {
 export const CLAUDE_LIVENESS: LivenessSurface = {
   harness: 'claude',
   async alive(ids) {
+    const target = defaultClaudeSessionsDir();
+    if (target) {
+      try {
+        const regPids: number[] = [];
+        for (const name of readdirSync(target)) {
+          if (!/^\d+\.json$/.test(name)) continue;
+          try {
+            const reg = parseClaudeSessionReg(readFileSync(join(target, name), 'utf8'));
+            if (reg?.procStart) regPids.push(reg.pid);
+          } catch {}
+        }
+        const snap = procStartSnapshot;
+        if (regPids.length > 0 && (!snap || Date.now() - snap.at >= PROC_START_TTL_MS)) {
+          const impl = procStartProbeImpl ?? probeProcStartWindows;
+          const seen = await impl(regPids);
+          if (seen) procStartSnapshot = { at: Date.now(), ok: true, seen };
+        }
+      } catch {}
+    }
     return aliveFiltered(claudeLivenessById(), ids);
   },
   aliveSync(ids) {
