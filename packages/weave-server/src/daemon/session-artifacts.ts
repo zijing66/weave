@@ -659,7 +659,7 @@ export class SessionArtifactsService {
       .prepare(
         `SELECT * FROM session_artifacts
          WHERE session_id = ? AND status = 'active' AND ext IN (${placeholders})
-         ORDER BY last_seen_at DESC, path ASC LIMIT 500`,
+         ORDER BY last_seen_at DESC, path ASC`,
       )
       .all(sessionId, ...allowed) as Array<Record<string, unknown>>;
     const historyCount = Number(
@@ -677,7 +677,7 @@ export class SessionArtifactsService {
           .prepare(
             `SELECT * FROM session_artifacts
              WHERE session_id = ? AND status = 'archived' AND ext IN (${placeholders})
-             ORDER BY last_seen_at DESC, path ASC LIMIT 500`,
+             ORDER BY last_seen_at DESC, path ASC`,
           )
           .all(sessionId, ...allowed) as Array<Record<string, unknown>>)
       : [];

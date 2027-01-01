@@ -1,7 +1,56 @@
 import { File, FileSpreadsheet, FileText, FileType, Presentation } from 'lucide-react';
 import type { SessionArtifact } from '@/lib/api';
+import { COARSE_RANGE_KEYS, type CoarseRangeKey } from './time-range';
 
 const COLLAPSED_STORAGE_PREFIX = 'weave:outputs-tree:v1:';
+const VIEW_STORAGE_PREFIX = 'weave:outputs-view:v1:';
+
+export type OutputsSortMode = 'default' | 'asc' | 'desc';
+
+export interface OutputsViewState {
+  search: string;
+  extFilter: string | null;
+  range: CoarseRangeKey;
+  timeSort: OutputsSortMode;
+  historyOpen: boolean;
+}
+
+export function parseOutputsViewState(raw: string | null): Partial<OutputsViewState> | null {
+  if (raw === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const obj = parsed as Record<string, unknown>;
+  const out: Partial<OutputsViewState> = {};
+  if (typeof obj.search === 'string') out.search = obj.search;
+  if (obj.extFilter === null || typeof obj.extFilter === 'string') out.extFilter = obj.extFilter;
+  if (typeof obj.range === 'string' && (COARSE_RANGE_KEYS as readonly string[]).includes(obj.range)) {
+    out.range = obj.range as CoarseRangeKey;
+  }
+  if (obj.timeSort === 'default' || obj.timeSort === 'asc' || obj.timeSort === 'desc') out.timeSort = obj.timeSort;
+  if (typeof obj.historyOpen === 'boolean') out.historyOpen = obj.historyOpen;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+export function loadOutputsViewState(sessionId: string): Partial<OutputsViewState> | null {
+  try {
+    return parseOutputsViewState(sessionStorage.getItem(`${VIEW_STORAGE_PREFIX}${sessionId}`));
+  } catch {
+    return null;
+  }
+}
+
+export function saveOutputsViewState(sessionId: string, state: OutputsViewState): void {
+  try {
+    sessionStorage.setItem(`${VIEW_STORAGE_PREFIX}${sessionId}`, JSON.stringify(state));
+  } catch {
+    // 隐私模式写不进去：本次窗口内存态照常生效
+  }
+}
 
 export function sizeText(bytes: number | null): string {
   if (bytes == null) return '';

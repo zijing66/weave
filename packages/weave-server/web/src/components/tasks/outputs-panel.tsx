@@ -25,10 +25,13 @@ import {
   formatIconOf,
   isMarkdown,
   loadOutputsTreeCollapsed,
+  loadOutputsViewState,
   mtimeOf,
   saveOutputsTreeCollapsed,
+  saveOutputsViewState,
   sizeText,
   type DirNode,
+  type OutputsSortMode,
 } from './outputs-tree';
 
 function normalizePath(raw: string): string {
@@ -90,16 +93,18 @@ export function OutputsPanel({
   const query = useSessionArtifacts(sessionId);
   const projects = useQuery(PROJECTS_QUERY).data ?? [];
   const projectPath = projects.find((p) => p.id === projectId)?.path ?? null;
+  const [viewInit] = useState(() => loadOutputsViewState(sessionId));
+  const [hydratedFor, setHydratedFor] = useState(sessionId);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; target: OutputsContextTarget } | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(viewInit?.historyOpen ?? false);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => loadOutputsTreeCollapsed(sessionId) ?? new Set(),
   );
   const [expandedNames, setExpandedNames] = useState<Set<string>>(new Set());
-  const [timeSort, setTimeSort] = useState<'default' | 'asc' | 'desc'>('default');
-  const [range, setRange] = useState<CoarseRangeKey>('all');
+  const [timeSort, setTimeSort] = useState<OutputsSortMode>(viewInit?.timeSort ?? 'default');
+  const [range, setRange] = useState<CoarseRangeKey>(viewInit?.range ?? 'all');
   const defaultCollapsedFor = useRef<string | null>(
     loadOutputsTreeCollapsed(sessionId) ? sessionId : null,
   );
@@ -132,8 +137,8 @@ export function OutputsPanel({
       target?.focus({ preventScroll: true });
     }
   }, [selectedId]);
-  const [search, setSearch] = useState('');
-  const [extFilter, setExtFilter] = useState<string | null>(null);
+  const [search, setSearch] = useState(viewInit?.search ?? '');
+  const [extFilter, setExtFilter] = useState<string | null>(viewInit?.extFilter ?? null);
   const searching = search.trim().length > 0;
   const filtering = searching || extFilter !== null || range !== 'all';
   const historyQuery = useSessionArtifacts(sessionId, { history: true, enabled: historyOpen || filtering });
@@ -150,8 +155,23 @@ export function OutputsPanel({
     historyCollapsedFor.current = null;
     setCollapsed(stored ?? new Set());
     setExpandedNames(new Set());
-    setRange('all');
   }, [sessionId]);
+
+  useEffect(() => {
+    if (hydratedFor === sessionId) return;
+    const view = loadOutputsViewState(sessionId);
+    setSearch(view?.search ?? '');
+    setExtFilter(view?.extFilter ?? null);
+    setRange(view?.range ?? 'all');
+    setTimeSort(view?.timeSort ?? 'default');
+    setHistoryOpen(view?.historyOpen ?? false);
+    setHydratedFor(sessionId);
+  }, [sessionId, hydratedFor]);
+
+  useEffect(() => {
+    if (hydratedFor !== sessionId) return;
+    saveOutputsViewState(sessionId, { search, extFilter, range, timeSort, historyOpen });
+  }, [hydratedFor, sessionId, search, extFilter, range, timeSort, historyOpen]);
 
   useEffect(() => {
     if (defaultCollapsedFor.current !== sessionId) return;

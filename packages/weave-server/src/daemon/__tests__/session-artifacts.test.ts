@@ -220,6 +220,33 @@ describe('SessionArtifactsService', () => {
     expect(list().items.map((i) => i.path)).toEqual([fresh]);
   });
 
+  it('产物列表不设 500 条上限（在架与历史都全量返回）', () => {
+    writeFileSync(join(dir, 'transcript.jsonl'), '');
+    const now = new Date().toISOString();
+    const insert = db.prepare(
+      `INSERT INTO session_artifacts
+         (session_id, artifact_id, path, scope, ext, name, status, size_bytes, mtime,
+          first_seen_at, last_seen_at, last_source_kind, last_source_summary)
+       VALUES ('s1', ?, ?, 'project', 'md', ?, ?, 1, ?, ?, ?, 'write', '')`,
+    );
+    for (let i = 0; i < 510; i += 1) {
+      insert.run(`a${i}`, `/a-${i}.md`, `a-${i}.md`, 'active', now, now, now);
+    }
+    for (let i = 0; i < 501; i += 1) {
+      insert.run(`h${i}`, `/h-${i}.md`, `h-${i}.md`, 'archived', now, now, now);
+    }
+    const list = service.list({
+      sessionId: 's1',
+      project: projects.getById(projectId)!,
+      harness: 'claude',
+      extensions: ['md'],
+      includeHistory: true,
+    });
+    expect(list.items.filter((i) => i.status === 'active')).toHaveLength(510);
+    expect(list.items.filter((i) => i.status === 'archived')).toHaveLength(501);
+    expect(list.historyCount).toBe(501);
+  });
+
   it('deleteBySession 清空会话三表', () => {
     const now = new Date().toISOString();
     db.prepare(
