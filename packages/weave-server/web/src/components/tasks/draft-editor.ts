@@ -11,6 +11,9 @@ export const REF_ATTR = 'data-ref';
 export const REF_PATH_ATTR = 'data-ref-path';
 export const REF_KIND_ATTR = 'data-ref-kind';
 export const REF_LINES_ATTR = 'data-ref-lines';
+/** 跨项目引用来源身份：projectId + rootId（缺省 = 会话所属项目/main）。 */
+export const REF_PROJECT_ATTR = 'data-ref-project';
+export const REF_ROOT_ATTR = 'data-ref-root';
 
 /** 命令胶囊：值是命令名（不含 `/`），发出去时还原成 `/name`。 */
 export const CMD_ATTR = 'data-cmd';
@@ -57,7 +60,14 @@ const BLOCK_TAGS = new Set(['DIV', 'P', 'LI', 'BLOCKQUOTE', 'PRE', 'H1', 'H2', '
  *  胶囊、一枚会话目标胶囊或一枚项目目标胶囊。 */
 type DraftToken =
   | { text: string }
-  | { ref: string; path: string; kind: PickTarget['kind']; lines?: { start: number; end: number } }
+  | {
+      ref: string;
+      path: string;
+      kind: PickTarget['kind'];
+      lines?: { start: number; end: number };
+      projectId?: number;
+      rootId?: string;
+    }
   | { cmd: string; sigil?: CmdSigil; source?: CmdSource }
   | { attach: string; name: string; path: string; mediaType: string }
   | { session: string; name: string }
@@ -77,6 +87,8 @@ function draftTokensOf(root: Node | null): DraftToken[] {
   };
   const chip = (el: HTMLElement, ref: string): void => {
     const [start, end] = (el.getAttribute(REF_LINES_ATTR) ?? '').split('-').map(Number);
+    const projectRaw = Number(el.getAttribute(REF_PROJECT_ATTR));
+    const rootId = el.getAttribute(REF_ROOT_ATTR);
     out.push({
       ref,
       path: el.getAttribute(REF_PATH_ATTR) ?? '',
@@ -84,6 +96,8 @@ function draftTokensOf(root: Node | null): DraftToken[] {
       ...(Number.isFinite(start) && Number.isFinite(end)
         ? { lines: { start: start!, end: end! } }
         : {}),
+      ...(Number.isInteger(projectRaw) && projectRaw > 0 ? { projectId: projectRaw } : {}),
+      ...(rootId ? { rootId } : {}),
     });
   };
   const leaf = (node: Node): void => {
@@ -218,7 +232,14 @@ export function serializeDraft(root: Node | null): string {
 export interface DraftSnapshot {
   parts: Array<
     | { t: string }
-    | { r: string; path: string; kind: PickTarget['kind']; lines?: { start: number; end: number } }
+    | {
+        r: string;
+        path: string;
+        kind: PickTarget['kind'];
+        lines?: { start: number; end: number };
+        pid?: number;
+        root?: string;
+      }
     | { c: string; s?: CmdSource; g?: CmdSigil }
     | { a: string; p: string; n: string; m: string }
     | { ss: string; n: string }
@@ -288,7 +309,14 @@ export function draftSnapshotOf(
     } else if ('project' in token) {
       parts.push({ sp: token.project, n: token.name });
     } else {
-      parts.push({ r: token.ref, path: token.path, kind: token.kind, ...(token.lines ? { lines: token.lines } : {}) });
+      parts.push({
+        r: token.ref,
+        path: token.path,
+        kind: token.kind,
+        ...(token.lines ? { lines: token.lines } : {}),
+        ...(token.projectId ? { pid: token.projectId } : {}),
+        ...(token.rootId ? { root: token.rootId } : {}),
+      });
     }
   }
   return parts.length > 0 || staged.length > 0 ? { parts, staged: [...staged] } : null;
@@ -339,6 +367,8 @@ export function applyDraftSnapshot(
         path: part.path,
         kind: part.kind,
         ...(part.lines ? { lines: part.lines } : {}),
+        ...(part.pid ? { projectId: part.pid } : {}),
+        ...(part.root ? { rootId: part.root } : {}),
       };
       root.appendChild(buildChip(part.r, target));
       continue;
@@ -474,7 +504,18 @@ export function buildSegments(text: string, refs: readonly RecognizedRef[]): Dra
     if (r.start > at) out.push({ kind: 'text', text: text.slice(at, r.start) });
     out.push({
       kind: 'ref',
-      item: { ref: r.ref, target: { path: r.path, kind: r.kind, ...(r.lines ? { lines: r.lines } : {}) } },
+      item: {
+        ref: r.ref,
+        target: {
+          path: r.base === 'absolute' ? (r.relativePath ?? r.path) : r.path,
+          kind: r.kind,
+          ...(r.lines ? { lines: r.lines } : {}),
+          ...(r.base === 'absolute' && (r.targetProjectId ?? r.projectId) != null
+            ? { projectId: r.targetProjectId ?? r.projectId }
+            : {}),
+          ...(r.base === 'absolute' ? { rootId: 'main' } : {}),
+        },
+      },
     });
     at = r.end;
   }

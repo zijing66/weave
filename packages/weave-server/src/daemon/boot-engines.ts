@@ -35,7 +35,7 @@ import { activitySurfaceFor, memorySinkFor, messagingSurfaceFor } from '../surfa
 import { createEdgeExtract } from '../hooks/edge-extract.js';
 import { createMemoryExit } from '../hooks/memory-exit.js';
 import { createEnsureOpen } from './session-open.js';
-import { readDecisionKey } from './decision-config.js';
+import { readDecisionJudgeConfig } from './decision-config.js';
 import { DEFAULT_MEMORY_PRESSURE_SETTINGS, readDaemonSettingsSync } from './settings.js';
 import { combinedLivenessOf } from './liveness.js';
 import { hooksRoot } from '../hooks/mirror.js';
@@ -74,6 +74,7 @@ import { wireHookFilePipeline } from './hook-pipeline.js';
 import { deleteSessionArtifacts, type SessionArtifactsService } from './session-artifacts.js';
 import type { BootScope } from './boot-tree.js';
 import type { SystemLogStore } from './system-log.js';
+import type { SessionProjectContextService } from './session-context.js';
 
 /** 系统关键日志的事件源接线：实例退出/出错 + Runtime Host 连接变化。 */
 export function startSystemLogFeed(deps: {
@@ -188,6 +189,7 @@ export interface DaemonEnginesDeps {
   ingestGate?: Promise<void>;
   architectureHookContext?: (projectId: number) => Promise<string | null>;
   architecture?: { setDecisionModel(model: unknown): void; reconcileAllWorkspaces(): Promise<void>; };
+  sessionContexts?: SessionProjectContextService;
   }
 
 export function createDaemonEngines(deps: DaemonEnginesDeps) {
@@ -263,12 +265,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   // 配置每次判断现读——设置页改完即时生效，不用重启 daemon。单问语义（MCP
   // judge_condition / RPG 选角内核）经这条链；编排引擎的判提合一批量档走
   // 下面的裸通道（降级裁决收口在决策内核）。
-  const readDecisionConfig = async () => {
-    const decision = readDaemonSettingsSync().decision;
-    if (!decision?.baseUrl || !decision.model) return null;
-    const apiKey = readDecisionKey();
-    return apiKey ? { baseUrl: decision.baseUrl, model: decision.model, apiKey } : null;
-  };
+  const readDecisionConfig = async () => readDecisionJudgeConfig();
   const conditionJudge = createDecisionConditionJudge({
     config: readDecisionConfig,
     fallback: createForkConditionJudge({
@@ -417,6 +414,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
       probe: sessionProbe,
       transcriptStore,
       artifacts: sessionArtifacts ?? { deleteBySession: (sessionId) => deleteSessionArtifacts(db, sessionId) },
+      sessionContexts: deps.sessionContexts,
       uploads,
       uploadSessions: defaultUploadSessions,
       livenessOf: combinedLivenessOf,
@@ -620,11 +618,13 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     hookContext: deps.architectureHookContext
       ? ({ projectId }) => deps.architectureHookContext!(projectId)
       : undefined,
+    sessionContexts: deps.sessionContexts,
   });
   hookPipelineRef = hookPipeline;
   hookPipelineMark?.end();
   return {
     conditionJudge,
+    decisionModel,
     ensureOpen,
     orchestrationEngine,
     extensionBindings,

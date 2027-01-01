@@ -1,4 +1,4 @@
-import { memo, type RefObject } from 'react';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import type { ModelAliasTarget } from '@weavecode/harness';
 import {
   AlertTriangle,
@@ -9,6 +9,7 @@ import {
   Eye,
   FileWarning,
   HelpCircle,
+  Info,
   MessageSquareText,
   MonitorPlay,
   Pencil,
@@ -31,6 +32,12 @@ import { useT } from '@/i18n/I18nProvider';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '../ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { Overlay } from '@/components/ui/overlay';
+import { useUiMode } from '@/lib/ui-mode';
+import { useHarnessCatalog } from '@/lib/harness-catalog';
+import { useSessionProjectContext } from '@/hooks/use-session-project-context';
+import { SessionContextMeta } from './SessionContextMeta';
 import { AgentBadge } from '@/components/AgentBadge';
 import { FeedbackIcon } from '@/components/FeedbackIcon';
 import {
@@ -75,6 +82,7 @@ function SessionRowCardInner({
   lastSeenText,
   remainingText,
   webMode,
+  superagent = false,
   modelCatalog,
   inputRef,
   shareMenuOpen,
@@ -118,6 +126,7 @@ function SessionRowCardInner({
   lastSeenText: string;
   remainingText: string | null;
   webMode: boolean;
+  superagent?: boolean;
   modelCatalog: Record<string, ModelAliasTarget[]>;
   inputRef: RefObject<HTMLInputElement | null>;
   shareMenuOpen: boolean;
@@ -139,6 +148,57 @@ function SessionRowCardInner({
   onShareCleared: () => void;
 }) {
   const t = useT();
+  const uiMode = useUiMode();
+  const harnessCatalog = useHarnessCatalog();
+  const superagentMeta = superagent === true && s.placeholder !== true;
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [metaSheet, setMetaSheet] = useState(false);
+  const [metaArmed, setMetaArmed] = useState(false);
+  const metaQuery = useSessionProjectContext(s.sessionId, superagentMeta && metaArmed);
+  const [metaAnchor, setMetaAnchor] = useState<HTMLElement | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const metaHoverTimer = useRef<number | null>(null);
+  const metaCloseTimer = useRef<number | null>(null);
+  const clearMetaHover = (): void => {
+    if (metaHoverTimer.current != null) window.clearTimeout(metaHoverTimer.current);
+    metaHoverTimer.current = null;
+  };
+  const clearMetaClose = (): void => {
+    if (metaCloseTimer.current != null) window.clearTimeout(metaCloseTimer.current);
+    metaCloseTimer.current = null;
+  };
+  const openMetaDelayed = (): void => {
+    if (!superagentMeta) return;
+    clearMetaClose();
+    if (metaOpen || metaSheet) return;
+    clearMetaHover();
+    metaHoverTimer.current = window.setTimeout(() => {
+      metaHoverTimer.current = null;
+      if (cardRef.current) {
+        setMetaArmed(true);
+        setMetaAnchor(cardRef.current);
+        setMetaOpen(true);
+      }
+    }, 300);
+  };
+  const scheduleMetaClose = (): void => {
+    clearMetaHover();
+    clearMetaClose();
+    metaCloseTimer.current = window.setTimeout(() => {
+      metaCloseTimer.current = null;
+      setMetaOpen(false);
+    }, 200);
+  };
+  useEffect(
+    () => () => {
+      clearMetaHover();
+      clearMetaClose();
+    },
+    [],
+  );
+  const metaTitle = sessionLabel(s.title, s.sessionId);
+  const metaStatusLabel = t(STATUS_KEY[status]);
+  const metaHarnessLabel = s.harness ? harnessCatalog.labelOf(s.harness) : '';
   const previewActive = useSessionPreviewActive(s.sessionId);
   const previewTarget = useSessionPreviewTarget(s.sessionId);
   const modelLabel = modelDisplayOf(
@@ -168,15 +228,29 @@ function SessionRowCardInner({
   // 卡片钉满行宽：Tooltip 包装是 inline-flex、按内容收缩——内容窄的卡（启动条目）
   // 会缩成内容宽，与其余卡片不齐（移动端全宽列表下明显）。
   return (
+    <>
     <Tooltip
       className="w-full"
       label={dropping ? t('tasks.dropTip') : undefined}
     >
       <div
+        ref={cardRef}
         role="button"
         tabIndex={0}
         // 按下即预取 IndexedDB 对话缓存：点击装配对话时缓存已在飞，冷启动少一拍
         onPointerDown={() => void prefetchConvCache(s.sessionId)}
+        onMouseEnter={openMetaDelayed}
+        onMouseLeave={scheduleMetaClose}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) openMetaDelayed();
+        }}
+        onBlur={(e) => {
+          if (e.target !== e.currentTarget) return;
+          const next = e.relatedTarget;
+          if (next instanceof HTMLElement && next.closest('[data-session-meta-popover]')) return;
+          clearMetaHover();
+          setMetaOpen(false);
+        }}
         onClick={onSelect}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -251,15 +325,21 @@ function SessionRowCardInner({
                     codex 六边形脉动），打开/失败 = 同形静态（失败走红框+消息图标，
                     不换状态点），关闭/终止 = 状态点 */}
                 <SessionStatusIcon status={status} harness={s.harness} />
-                <Tooltip
-                  label={sessionLabel(s.title, s.sessionId)}
-                  interactive
-                  className="min-w-0 flex-1"
-                >
-                  <span className="min-w-0 truncate text-xs font-medium text-neutral-200">
-                    {sessionLabel(s.title, s.sessionId)}
+                {superagentMeta ? (
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-neutral-200">
+                    {metaTitle}
                   </span>
-                </Tooltip>
+                ) : (
+                  <Tooltip
+                    label={metaTitle}
+                    interactive
+                    className="min-w-0 flex-1"
+                  >
+                    <span className="min-w-0 truncate text-xs font-medium text-neutral-200">
+                      {metaTitle}
+                    </span>
+                  </Tooltip>
+                )}
                 {previewTarget && (
                   <Tooltip label={previewActive ? t('tasks.previewLive') : t('preview.open')}>
                     <button
@@ -278,6 +358,34 @@ function SessionRowCardInner({
                 )}
               </div>
               <span className="ml-auto flex shrink-0 items-center gap-1 [&_svg]:pointer-events-none">
+              {superagentMeta && (
+                <Tooltip label={t('tasks.sessionContextButton')}>
+                  <button
+                    type="button"
+                    aria-label={t('tasks.sessionContextButton')}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearMetaHover();
+                      clearMetaClose();
+                      setMetaArmed(true);
+                      if (uiMode.layout !== 'desktop' || uiMode.input === 'touch') {
+                        setMetaSheet(true);
+                      } else {
+                        setMetaAnchor(e.currentTarget);
+                        setMetaOpen((v) => !v);
+                      }
+                    }}
+                    className={cn(ACTION_BTN, 'w-auto gap-0.5 px-1')}
+                  >
+                    <Info className="h-3 w-3" />
+                    {metaQuery.data && metaQuery.data.projects.length > 0 && (
+                      <span className="text-10 leading-none text-neutral-300">
+                        {metaQuery.data.projects.length}
+                      </span>
+                    )}
+                  </button>
+                </Tooltip>
+              )}
               {/* 双开告警：同一会话有多个活实例（Web 终端 PTY + 外部终端 resume），
                   两份进程写同一份转录——纯指示，处置走卡片/对话头部的「关闭」。 */}
               {(s.liveInstances ?? 0) > 1 && (
@@ -632,6 +740,56 @@ function SessionRowCardInner({
         )}
       </div>
     </Tooltip>
+    {metaOpen && metaAnchor && superagentMeta && (
+      <AnchorPopover
+        anchor={metaAnchor}
+        onClose={() => setMetaOpen(false)}
+        className="w-80 p-0"
+      >
+        <div
+          onMouseEnter={clearMetaClose}
+          onMouseLeave={scheduleMetaClose}
+        >
+          <SessionContextMeta
+            sessionId={s.sessionId}
+            title={metaTitle}
+            statusLabel={metaStatusLabel}
+            harnessLabel={metaHarnessLabel}
+            view={metaQuery.data}
+            loading={metaQuery.isLoading}
+            error={metaQuery.isError ? (metaQuery.error instanceof Error ? metaQuery.error.message : String(metaQuery.error)) : null}
+            copied={copied}
+            onCopyId={onCopyId}
+            onClose={() => setMetaOpen(false)}
+          />
+        </div>
+      </AnchorPopover>
+    )}
+    {metaSheet && superagentMeta && (
+      <Overlay
+        open
+        onClose={() => setMetaSheet(false)}
+        zIndex={60}
+        containerClassName="inset-0 flex items-end justify-center"
+      >
+        <div className="w-full max-w-lg overflow-hidden rounded-t-2xl border border-edge/[0.08] bg-neutral-900 pb-[env(safe-area-inset-bottom)] shadow-mac">
+          <SessionContextMeta
+            sessionId={s.sessionId}
+            title={metaTitle}
+            statusLabel={metaStatusLabel}
+            harnessLabel={metaHarnessLabel}
+            view={metaQuery.data}
+            loading={metaQuery.isLoading}
+            error={metaQuery.isError ? (metaQuery.error instanceof Error ? metaQuery.error.message : String(metaQuery.error)) : null}
+            copied={copied}
+            onCopyId={onCopyId}
+            onClose={() => setMetaSheet(false)}
+            showHandle
+          />
+        </div>
+      </Overlay>
+    )}
+    </>
   );
 }
 
@@ -661,6 +819,7 @@ export const SessionRowCard = memo(
     a.lastSeenText === b.lastSeenText &&
     a.remainingText === b.remainingText &&
     a.webMode === b.webMode &&
+    a.superagent === b.superagent &&
     a.inputRef === b.inputRef &&
     a.shareMenuOpen === b.shareMenuOpen &&
     modelDisplayOf(a.row, a.row.harness ? (a.modelCatalog[a.row.harness] ?? []) : []) ===

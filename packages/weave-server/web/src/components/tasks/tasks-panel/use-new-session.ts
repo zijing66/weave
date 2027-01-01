@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { api, type SessionRow } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
 import { useT } from '@/i18n/I18nProvider';
+import { useToast } from '@/components/Toast';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { AwaitGate } from '@/lib/await-gate';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
@@ -9,6 +10,7 @@ import { useHarnessCatalog } from '@/lib/harness-catalog';
 export function useNewSession({
   projectId,
   webMode,
+  superagent = false,
   isDesktop,
   firstTurnHarnesses,
   sessionsRef,
@@ -20,6 +22,7 @@ export function useNewSession({
 }: {
   projectId: number;
   webMode: boolean;
+  superagent?: boolean;
   isDesktop: boolean;
   firstTurnHarnesses: ReadonlySet<Harness>;
   sessionsRef: { current: SessionRow[] | null };
@@ -31,6 +34,7 @@ export function useNewSession({
 }) {
   const t = useT();
   const catalog = useHarnessCatalog();
+  const { show } = useToast();
 
   /** 等新会话行落进列表（或超时）：新建会话的 loading 挂到这时为止——spawn 是异步的
    *  （新窗 pane 起来、宿主再发 SessionStart 才落行），POST 一返回就收圈等于
@@ -55,15 +59,17 @@ export function useNewSession({
       外部终端分支 loading 挂到新会话行进列表为止（同开终端口径）；不落会话行的
       harness（生命周期表里没有会话标记事件）没有新行可等，POST 回即收圈。 */
   const runNewSession = useCallback(
-    (harness: Harness | undefined, opts: { worktree: boolean; headless: boolean }): void => {
+    (harness: Harness | undefined, opts: { worktree: boolean; headless: boolean; primaryProjectId?: number | null }): void => {
       void fb.run(
         `newSession:${projectId}`,
         async () => {
           // 新会话卡片要落进列表（等转绿/跟移都看得到它）：名称过滤先清掉
           clearNameFilter();
+          const ctxOpts = superagent ? { primaryProjectId: opts.primaryProjectId ?? null } : undefined;
           if (opts.headless || webMode) {
             // headless（B4）：Runtime Host 持 PTY。**停在对话面**——实例即会话。
-            const res = await api.startHeadlessSession(projectId, harness);
+            const res = await api.startHeadlessSession(projectId, harness, ctxOpts);
+            if (superagent) show('info', t('tasks.projectContextSavedPending'));
             if (harness !== undefined && firstTurnHarnesses.has(harness)) {
               await gate.current.wait(`newHeadless:${projectId}`, () =>
                 sessionsRef.current?.some(
@@ -81,14 +87,15 @@ export function useNewSession({
             return;
           }
           const known = new Set((sessionsRef.current ?? []).map((s) => s.sessionId));
-          await api.startProjectSession(projectId, harness, opts.worktree);
+          await api.startProjectSession(projectId, harness, opts.worktree, ctxOpts);
+          if (superagent) show('info', t('tasks.projectContextSavedPending'));
           if (harness && catalog.get(harness)?.lifecycle.sessionMarkers.length === 0) return;
           await waitNewSession(known);
         },
         { fail: (e) => t('tasks.newSessionFailed', { error: errorText(e) }) },
       );
     },
-    [fb, projectId, t, waitNewSession, webMode, isDesktop, firstTurnHarnesses, clearNameFilter, gate, sessionsRef, setSelectedId, setPaneOpen, catalog],
+    [fb, projectId, t, show, waitNewSession, webMode, superagent, isDesktop, firstTurnHarnesses, clearNameFilter, gate, sessionsRef, setSelectedId, setPaneOpen, catalog],
   );
 
   /** 起会话在途（spawn 要几秒）：按钮同置灰——只转圈不禁用的话，看着像没反应又点一次。

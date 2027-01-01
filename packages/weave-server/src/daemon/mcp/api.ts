@@ -2,6 +2,16 @@ import http from 'node:http';
 import https from 'node:https';
 import type { McpHttpContext } from './registry.js';
 
+export class ApiHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * 工具面唯一出口：把调用转回 daemon 自己的 REST API（`/api` 前缀之外的部分）。
  * daemon 是自签 HTTPS（HTTP 已下线），`ctx.ca` = 本机证书 PEM，当 CA 钉住自己；
@@ -57,7 +67,7 @@ export async function api<T>(
       parsed && typeof parsed === 'object' && 'error' in parsed
         ? String((parsed as { error: unknown }).error)
         : `HTTP ${status}`;
-    throw new Error(message);
+    throw new ApiHttpError(message, status, parsed);
   }
   return parsed as T;
 }

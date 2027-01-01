@@ -288,22 +288,32 @@ export const projectApi = {
     projectId: number,
     harness?: Harness,
     worktree?: boolean,
-  ): Promise<{ ok: boolean; command: string }> =>
+    opts?: { primaryProjectId?: number | null },
+  ): Promise<{ ok: boolean; command: string; projectContext?: { state: string; revision: number; effectiveAt: string | null; operationId: string } }> =>
     apiFetch<{ ok: boolean; command: string }>(`/projects/${projectId}/new-session`, {
       method: 'POST',
-      body: JSON.stringify({ ...(harness ? { harness } : {}), ...(worktree ? { worktree: true } : {}) }),
+      body: JSON.stringify({
+        ...(harness ? { harness } : {}),
+        ...(worktree ? { worktree: true } : {}),
+        ...(opts ? { projectContext: { primaryProjectId: opts.primaryProjectId ?? null } } : {}),
+      }),
     }),
   /** headless 会话（B4 Agent Runtime）：Runtime Host 持 PTY 不开外部终端窗；
    *  返回 instanceId = 终端视图的锚点（/terminals/ws attach）。 */
   startHeadlessSession: (
     projectId: number,
     harness?: Harness,
+    opts?: { primaryProjectId?: number | null },
   ): Promise<{ ok: boolean; command: string; instanceId: string }> =>
     apiFetch<{ ok: boolean; command: string; instanceId: string }>(
       `/projects/${projectId}/new-session`,
       {
         method: 'POST',
-        body: JSON.stringify({ ...(harness ? { harness } : {}), executionMode: 'headless' }),
+        body: JSON.stringify({
+          ...(harness ? { harness } : {}),
+          executionMode: 'headless',
+          ...(opts ? { projectContext: { primaryProjectId: opts.primaryProjectId ?? null } } : {}),
+        }),
       },
     ),
   /** headless 实例清单（B4 终端视图入口）。 */

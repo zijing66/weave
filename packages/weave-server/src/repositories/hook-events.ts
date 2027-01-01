@@ -128,6 +128,18 @@ export class HookEventRepository {
     return row == null ? null : Number(row.id);
   }
 
+  /** 最新一条 UserPromptSubmit 的正文（无则 null）。 */
+  latestPromptOf(sessionId: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT json_extract(payload, '$.raw.prompt') AS prompt FROM hook_events
+         WHERE session_id = ? AND event_type = 'UserPromptSubmit'
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(sessionId) as { prompt: string | null } | undefined;
+    return row?.prompt ?? null;
+  }
+
   /**
    * 该会话自 `sinceIso` 起的开轮事件（id 升序）的正文：hash 没命中时按文本比对规则
    * 逐条认的回落路径——归一漏掉一类宿主改写时 hash 会整类失配，文本规则兜住。

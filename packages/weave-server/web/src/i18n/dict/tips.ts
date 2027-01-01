@@ -79,6 +79,7 @@ export const tipsZh = {
   'tips.boot.32': 'antigravity 的新会话会先以「新会话」卡片出现，发出第一条消息后转为正式会话',
   'tips.boot.33': '会话列表表头能按名称搜索会话，输入关键字即时过滤列表',
   'tips.boot.34': '把文件从系统分享面板发给 weave 会话（Android Chrome 安装的 PWA）',
+  'tips.boot.35': '超级代理会话卡片可看主仓与关联项目元信息，文件选择器能跨项目引用',
 };
 
 export const tipsEn: Record<keyof typeof tipsZh, string> = {
@@ -154,4 +155,5 @@ export const tipsEn: Record<keyof typeof tipsZh, string> = {
   'tips.boot.32': 'A new antigravity session shows up as a "New session" card first and becomes a full session after you send the first message',
   'tips.boot.33': 'The session list header can search session names, filtering the list as you type',
   'tips.boot.34': 'Share files from the system share sheet straight to a weave session (Android Chrome installed PWA)',
+  'tips.boot.35': 'Superagent session cards show primary and related projects; the file picker can reference across projects',
 };

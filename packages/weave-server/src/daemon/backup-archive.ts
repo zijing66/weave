@@ -36,6 +36,10 @@ export const HISTORY_TABLES = [
   'sessions',
   'side_questions',
   'event_images',
+  'session_project_context',
+  'session_project_operation',
+  'session_project_pending',
+  'session_project_tombstone',
 ] as const;
 
 export interface BackupProgress {

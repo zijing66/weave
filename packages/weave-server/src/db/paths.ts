@@ -148,6 +148,11 @@ export function getCertsDir(dir?: string): string {
   return path.join(dataRoots(dir).local, 'certs');
 }
 
+/** 每会话跨项目元信息物化档根（`<local>/session-context/`，本机专属、不随备份迁移）。 */
+export function getSessionContextDir(dir?: string): string {
+  return path.join(dataRoots(dir).local, 'session-context');
+}
+
 /** per-peer token 落盘目录（`<local>/peer-tokens/`，0600；同 localToken 纪律）。 */
 export function getPeerTokensDir(dir?: string): string {
   return path.join(dataRoots(dir).local, 'peer-tokens');

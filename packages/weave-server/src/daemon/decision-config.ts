@@ -1,6 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { getDecisionKeyPath } from '../db/paths.js';
+import { readDaemonSettingsSync } from './settings.js';
+import type { DecisionJudgeConfig } from '../hooks/decision-judge.js';
 
 /**
  * 决策模型（编排条件边判断）的供应商 API key：落 `<dataDir>/decision.json`（0600），
@@ -38,4 +40,12 @@ export function writeDecisionKey(apiKey: string | null, file: string = getDecisi
 
 export function hasDecisionKey(file: string = getDecisionKeyPath()): boolean {
   return readDecisionKey(file) !== null;
+}
+
+/** 决策模型现读配置（settings decision 段 + key 文件；缺任一 = null）。 */
+export function readDecisionJudgeConfig(file?: string): DecisionJudgeConfig | null {
+  const decision = readDaemonSettingsSync().decision;
+  if (!decision?.baseUrl || !decision.model) return null;
+  const apiKey = readDecisionKey(file);
+  return apiKey ? { baseUrl: decision.baseUrl, model: decision.model, apiKey } : null;
 }

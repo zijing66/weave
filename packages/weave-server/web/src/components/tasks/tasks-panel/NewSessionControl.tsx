@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { PROJECTS_QUERY } from '@/hooks/use-projects';
 import { Plus } from 'lucide-react';
 import type { Harness } from '@weavecode/core/harness';
 import type { ProjectHarness, SessionRow } from '@/lib/api';
@@ -15,6 +17,7 @@ export function NewSessionControl({
   projectId,
   harnesses,
   webMode,
+  superagent = false,
   isDesktop,
   firstTurnHarnesses,
   sessionsRef,
@@ -27,6 +30,7 @@ export function NewSessionControl({
   projectId: number;
   harnesses: ProjectHarness[];
   webMode: boolean;
+  superagent?: boolean;
   isDesktop: boolean;
   firstTurnHarnesses: ReadonlySet<Harness>;
   sessionsRef: { current: SessionRow[] | null };
@@ -41,12 +45,22 @@ export function NewSessionControl({
   const [worktreeNewSession, setWorktreeNewSession] = useState(false);
   /** headless（B4 Agent Runtime）：起在 Runtime Host、不开外部终端窗，Web 终端交互。 */
   const [headlessNewSession, setHeadlessNewSession] = useState(false);
+  const [primaryProjectId, setPrimaryProjectId] = useState<number | null>(null);
+  const projectsQuery = useQuery({ ...PROJECTS_QUERY, enabled: superagent });
+  const primaryProjects = useMemo(
+    () =>
+      (projectsQuery.data ?? [])
+        .filter((p) => !p.superagent && !p.archivedAt && !p.hidden)
+        .map((p) => ({ id: p.id, name: p.name, path: p.path })),
+    [projectsQuery.data],
+  );
   /** 起会话的 harness 弹层（锚在按钮下方，同项目列表的终端弹层口径）：项目选中的
    *  harness **全列**，起不了的置灰并在行内说明——只有一个也照样展开，选哪个恒由用户点。 */
   const [harnessPicker, setHarnessPicker] = useState<{ anchor: HTMLElement } | null>(null);
   const { runNewSession, newSessionBusy } = useNewSession({
     projectId,
     webMode,
+    superagent,
     isDesktop,
     firstTurnHarnesses,
     sessionsRef,
@@ -108,9 +122,23 @@ export function NewSessionControl({
           headless={headlessNewSession}
           onHeadlessChange={setHeadlessNewSession}
           headlessImplied={webMode}
+          primaryProject={
+            superagent
+              ? {
+                  value: primaryProjectId,
+                  onChange: setPrimaryProjectId,
+                  projects: primaryProjects,
+                }
+              : undefined
+          }
           onPick={(harness) => {
             setHarnessPicker(null);
-            runNewSession(harness, { worktree: worktreeNewSession, headless: headlessNewSession });
+            runNewSession(harness, {
+              worktree: worktreeNewSession,
+              headless: headlessNewSession,
+              primaryProjectId,
+            });
+            setPrimaryProjectId(null);
           }}
           onClose={() => setHarnessPicker(null)}
         />

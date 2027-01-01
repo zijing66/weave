@@ -1,4 +1,7 @@
+import { useMemo } from 'react';
 import type { MessagingCapability, PendingQuestionEntry, ProjectRow, SessionRow, UploadFile } from '@/lib/api';
+import { useSessionProjectContext } from '@/hooks/use-session-project-context';
+import type { PickerProject } from './FilePicker';
 import type { ActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import type { SessionStatus } from './session-status';
@@ -143,6 +146,36 @@ export function ConvPanelOverlays({
   onCloseSide: () => void;
 }) {
   const t = useT();
+  const pickerContext = useSessionProjectContext(
+    sessionId,
+    picker != null && superagentTitle === true,
+  );
+  const pickerProjects = useMemo<PickerProject[] | undefined>(() => {
+    if (!superagentTitle) return undefined;
+    const out: PickerProject[] = [];
+    const seen = new Set<number>();
+    const add = (id: number, name: string | null, root: string | null | undefined, available: boolean): void => {
+      if (seen.has(id) || !available) return;
+      seen.add(id);
+      out.push({
+        projectId: id,
+        name: name ?? `#${id}`,
+        rootId: 'main',
+        ...(root ? { rootLabel: root } : {}),
+        available: true,
+      });
+    };
+    const host = shuttleProjects.find((p) => p.id === projectId);
+    add(projectId, host?.name ?? projectLabel, host?.path, true);
+    const view = pickerContext.data;
+    if (view?.primary) add(view.primary.id, view.primary.name, view.primary.root, view.primary.available);
+    for (const row of view?.projects ?? []) add(row.id, row.name, row.root, row.available);
+    return out;
+  }, [superagentTitle, shuttleProjects, projectId, projectLabel, pickerContext.data]);
+  const pickerActiveProjectId =
+    pickerContext.data?.primary?.available && pickerContext.data.primary != null
+      ? pickerContext.data.primary.id
+      : projectId;
   return (
     <>
       {menu && (
@@ -206,6 +239,8 @@ export function ConvPanelOverlays({
           rootLabel={projectLabel}
           linesSupported={capability.pathRefLines}
           dirSupported={capability.pathRefKinds.includes('dir')}
+          projects={pickerProjects}
+          activeProjectId={pickerActiveProjectId}
           initial={picker.initial}
           onPick={insertRefs}
           onClose={closePicker}

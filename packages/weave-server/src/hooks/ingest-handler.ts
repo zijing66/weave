@@ -23,6 +23,7 @@ import type { ActivityTracker } from './activity-tracker.js';
 import type { SideQuestionEvent } from './side-questions.js';
 import { visualizeRefsIn } from './visualizations.js';
 import type { InboxRecord } from './inbox-files.js';
+import { terminalLocatorKeyOf } from '../daemon/session-context.js';
 
 // ---- 主线程侧：worker 入库记录的后段（SSE + 规则分发 + outbox 顺延） ----
 
@@ -95,6 +96,16 @@ export interface IngestedHandlerDeps {
   dashboardRate?: { record(): void };
   /** 架构上下文注入（M3-07，默认关）：仅对 harness 白名单事件取受控摘要。 */
   hookContext?: (input: { projectId: number; sessionId: string; eventType: string; source: string }) => Promise<string | null> | string | null;
+  /** 会话跨项目上下文：首条 hook 事件认领 pending / 绑定 precreated。 */
+  sessionContexts?: {
+    bindPendingSession(params: {
+      sessionId: string;
+      harness?: string | null;
+      instanceId?: string | null;
+      terminalKey?: string | null;
+      eventType?: string;
+    }): unknown;
+  };
 }
 
 /**
@@ -254,6 +265,15 @@ function handleIngestedRecord(deps: IngestedHandlerDeps, record: InboxRecord): v
       // env 冻结在代跑进程，如 codex 的共享 app-server）时上报不可信——非空也
       // 可能是别的实例的旧值，不采（防串绑；绑定走 spawn 前预建/resume 起手绑）。
       const runtimeInstance = record.terminalEnv?.[RUNTIME_INSTANCE_ENV];
+      if (deps.sessionContexts) {
+        deps.sessionContexts.bindPendingSession({
+          sessionId: record.input.sessionId,
+          harness: isHarness(record.input.source) ? record.input.source : null,
+          instanceId: runtimeInstance ?? null,
+          terminalKey: terminalLocatorKeyOf(record.terminalEnv),
+          eventType: record.input.eventType,
+        });
+      }
       // 同一 TUI 里 `/resume` 换会话：接班会话的 SessionStart 要改绑（force），
       // 否则实例永远挂在被切走的旧会话名下。
       const handoff = sessionHandoffOf(record.input.eventType, payload?.raw);

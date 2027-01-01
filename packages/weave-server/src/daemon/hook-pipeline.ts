@@ -23,6 +23,7 @@ import {
 import type { HookRuleRegistry } from '../hooks/registry.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 import type { SessionRepository } from '../repositories/sessions.js';
+import type { SessionProjectContextService } from './session-context.js';
 
 export interface HookPipelineDeps {
   projects: ProjectRepository;
@@ -67,6 +68,11 @@ export interface HookPipelineDeps {
   killInstancesOfSession?: (harnessSessionId: string) => void;
   /** tracker seed 完成闸：完成前到达的 ingest 记录排队，完成后按序处理。 */
   ingestGate?: Promise<void>;
+  /** 会话跨项目元信息快照源（mirror 注入用）。 */
+  sessionContexts?: Pick<
+    SessionProjectContextService,
+    'mirrorContextsForHost' | 'bindPendingSession'
+  >;
 }
 
 /** 一个 shard 的全部管道文件（inbox 三种形态 + mirror + outbox + promptbox）。 */
@@ -170,6 +176,7 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
     projects: deps.projects,
     rules: deps.rules,
     sessions: deps.sessions,
+    sessionContexts: deps.sessionContexts,
   });
   // 插件装载/规则保存会连串触发 onChange：合并成一拍，避免同步重写全部镜像
   let mirrorTimer: NodeJS.Timeout | null = null;
@@ -207,6 +214,7 @@ export function wireHookFilePipeline(deps: HookPipelineDeps): HookPipeline {
         terminalTopologyKick: deps.terminalTopologyKick,
         agentInstances: deps.agentInstances,
         killInstancesOfSession: deps.killInstancesOfSession,
+        sessionContexts: deps.sessionContexts,
         onVisualization: (projectId) => mirror.syncProject(projectId),
         paneEnvSource: (h) => messagingSurfaceFor(h).paneEnvSource,
       },

@@ -201,10 +201,34 @@ describe('项目文件数据面路由', () => {
     expect(hit.headers['content-type']).toBe('image/png');
   });
 
-  it('⑧ 越界路径 403：绝对路径、.. 都拒', async () => {
+  it('⑧ 越界路径 403：绝对路径、..、ADS 冒号、控制字符都拒', async () => {
     registerProject();
     expect((await call(`/projects/${projectId}/file?path=../outside.txt`)).status).toBe(403);
     expect((await call(`/projects/${projectId}/file?path=${encodeURIComponent('D:/Windows/win.ini')}`)).status).toBe(403);
+    expect((await call(`/projects/${projectId}/file?path=${encodeURIComponent('page.html:stream')}`)).status).toBe(403);
+    expect((await call(`/projects/${projectId}/file?path=${encodeURIComponent('src/a.ts\0x')}`)).status).toBe(403);
+    expect((await call(`/projects/${projectId}/files?dir=..`)).status).toBe(400);
+    expect((await call(`/projects/${projectId}/files?dir=${encodeURIComponent('/etc')}`)).status).toBe(400);
+    expect((await call(`/projects/${projectId}/files?dir=${encodeURIComponent('src//x')}`)).status).toBe(400);
+  });
+
+  it('⑧b 符号链接穿透到项目外：浏览目录与预览都拒', async () => {
+    registerProject();
+    writeFileSync(join(root, 'outside.txt'), 'secret');
+    mkdirSync(join(root, 'outside-dir'));
+    writeFileSync(join(root, 'outside-dir', 'x.txt'), 'x');
+    symlinkSync(join(root, 'outside.txt'), join(projectPath, 'escape-file.txt'));
+    symlinkSync(join(root, 'outside-dir'), join(projectPath, 'escape-dir'), process.platform === 'win32' ? 'junction' : 'dir');
+    expect((await call(`/projects/${projectId}/file?path=escape-file.txt`)).status).toBe(403);
+    expect((await call(`/projects/${projectId}/files?dir=escape-dir`)).status).toBe(403);
+    const browse = await call(`/projects/${projectId}/files`);
+    const escaped = (browse.body as { entries: { path: string; size?: number }[] }).entries.find(
+      (e) => e.path === 'escape-file.txt',
+    )!;
+    expect(escaped.size).toBeUndefined();
+    // 项目内 symlink 仍可预览
+    symlinkSync(join(projectPath, 'src', 'a.ts'), join(projectPath, 'inside-link.ts'));
+    expect((await call(`/projects/${projectId}/file?path=inside-link.ts`)).status).toBe(200);
   });
 
   it('⑨ 不存在 404、缺参数 400、目录 404', async () => {

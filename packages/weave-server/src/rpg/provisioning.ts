@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { HARNESS_INSTRUCTION_FILES } from '@weavecode/core';
 import { generateToken } from '../daemon/auth.js';
 import { superagentRecordDirSlug } from '../daemon/task-project.js';
 import type { ProjectRepository } from '../repositories/projects.js';
@@ -15,18 +16,25 @@ import { assetSurfaceFor } from '../surfaces.js';
 import { builtinMcpForRole } from '../install/builtin-mcp.js';
 import {
   COORDINATOR_README,
+  SESSION_CONTEXT_RULE,
   SCAFFOLD_STAMP_FILE,
   appliedStampOf,
-  coordinatorHarness,
+  coordinatorHarnesses,
   coordinatorInstructionFile,
   ensureBuiltinMcp,
   ensureGitignore,
   ensureGitRepo,
   ensureProjectCapture,
+  factoryCaptureStatusOf,
+  factoryFileHashesOf,
+  factoryPaths,
   fingerprintOf,
   needsFactoryApply,
   readFactoryStamp,
+  trackedIgnoredFiles,
   writeFileAtomic,
+  writeManagedInstruction,
+  type FactoryCaptureStatus,
   type FactoryStamp,
   type McpEndpoint,
 } from './provisioning-files.js';
@@ -221,6 +229,12 @@ export interface FactoryStatus {
   outdated: boolean;
   /** 最近一次落地的记录（从未落地 = null）。 */
   applied: FactoryStamp | null;
+  state: 'ready' | 'applying' | 'failed' | 'outdated';
+  error: string | null;
+  userContentPreserved: boolean;
+  mirrorError: string | null;
+  capture: FactoryCaptureStatus[];
+  trackedLocalFiles: string[];
 }
 
 /** 出厂内容当前是否待更新（只读）。 */
@@ -232,9 +246,32 @@ export async function factoryStatusOf(
   // 启动脚手架正在更新时等它更新完再答，免得这一拍答「待更新」、下一拍就被推翻。
   await (inflight.get(dir) ?? Promise.resolve()).catch(() => undefined);
   const applied = appliedStampOf(deps.projects, dir);
+  const outdated = await needsFactoryApply(applied, dir, fingerprintOf(deps));
+  const harnesses = (() => {
+    try {
+      return coordinatorHarnesses(dir);
+    } catch {
+      return [];
+    }
+  })();
+  const capture = await factoryCaptureStatusOf(dir, harnesses).catch(() => []);
+  const trackedLocalFiles = await trackedIgnoredFiles(dir).catch(() => []);
   return {
-    outdated: await needsFactoryApply(applied, dir, fingerprintOf(deps)),
+    outdated,
     applied,
+    state:
+      applied?.state === 'failed'
+        ? 'failed'
+        : applied?.state === 'applying'
+          ? 'applying'
+          : outdated
+            ? 'outdated'
+            : 'ready',
+    error: applied?.error ?? null,
+    userContentPreserved: applied?.userContentPreserved === true,
+    mirrorError: applied?.mirrorError ?? null,
+    capture,
+    trackedLocalFiles,
   };
 }
 
@@ -301,21 +338,26 @@ async function runScaffold(
   const created: string[] = [];
   const rolesSeeded: string[] = [];
   const skillsSeeded: string[] = [];
+  const harnesses = coordinatorHarnesses(dir);
   const existing = deps.projects.getByPath(dir);
   const fingerprint = fingerprintOf(deps);
   // 首装 = 仓里还没有版本戳（手法库备份也按它恢复）。
   const stamp = await readFactoryStamp(dir);
   const firstInstall = stamp === null;
+  const previousStamp = appliedStampOf(deps.projects, dir);
   const apply =
     opts?.force === true ||
-    (await needsFactoryApply(appliedStampOf(deps.projects, dir), dir, fingerprint));
+    (await needsFactoryApply(previousStamp, dir, fingerprint));
   let applyFailed = false;
+  let applyError: string | null = null;
+  let userContentPreserved = false;
   // 出厂文件的写入逐个兜住：任一处写不成就记下，版本戳与库里的记录都不前移。
   const attempt = (write: Promise<unknown>): Promise<boolean> =>
     write.then(
       () => true,
-      () => {
+      (err) => {
         applyFailed = true;
+        if (applyError === null) applyError = err instanceof Error ? err.message : String(err);
         return false;
       },
     );
@@ -401,22 +443,26 @@ async function runScaffold(
         rolesSeeded.push(tpl.id);
       }
     }
-    // MPU 三枚出厂 skill（G6：督导/破局/降级）物化进项目 skills 根——协调者分身
-    // （本仓普通会话）即可用；与角色仓库形态同构，分身出征直接声明进 role.json
-    // 走 installKit。
-    const skillsRoot = assetSurfaceFor(coordinatorHarness(dir)).projectSkillsRoots()[0]!;
-    for (const skill of COORDINATOR_SKILLS) {
-      const skillDir = path.join(dir, ...skillsRoot.split('/'), skill.name);
-      if (
-        await attempt(
-          rm(skillDir, { recursive: true, force: true })
-            .then(() => mkdir(skillDir, { recursive: true }))
-            .then(() => writeFileAtomic(path.join(skillDir, 'SKILL.md'), skill.body)),
-        )
-      ) {
-        skillsSeeded.push(skill.name);
+    // 出厂 skill 物化进该仓接入的每个 harness 的项目 skill 根（多根去重）。
+    const skillRoots = [
+      ...new Set(harnesses.flatMap((h) => assetSurfaceFor(h).projectSkillsRoots())),
+    ];
+    const seededNames = new Set<string>();
+    for (const root of skillRoots) {
+      for (const skill of COORDINATOR_SKILLS) {
+        const skillDir = path.join(dir, ...root.split('/'), skill.name);
+        if (
+          await attempt(
+            rm(skillDir, { recursive: true, force: true })
+              .then(() => mkdir(skillDir, { recursive: true }))
+              .then(() => writeFileAtomic(path.join(skillDir, 'SKILL.md'), skill.body)),
+          )
+        ) {
+          seededNames.add(skill.name);
+        }
       }
     }
+    skillsSeeded.push(...seededNames);
   }
   // superagent 注册/升格：新注册走 hidden:false + superagent:true；存量行
   // （旧库 hidden:1）由 register 的 MAX + markSuperagent 翻正——升格是幂等的。
@@ -435,6 +481,15 @@ async function runScaffold(
   // 存量行还顶着出厂名 coordinator（register 幂等不刷名字）：翻正成 weave——
   // 用户已自己改过名的不动（出厂名才是 coordinator）。
   if (row.name === 'coordinator') deps.projects.rename(row.id, 'weave');
+  if (apply) {
+    deps.projects.setMeta(row.id, {
+      factoryStamp: {
+        ...(previousStamp ?? { version: '', fingerprint: '', appliedAt: '' }),
+        state: 'applying',
+        error: null,
+      },
+    });
+  }
   // 出厂示例编排（记忆出口演示）：只在给了编排仓储时物化；同名即用户资产，
   // 永不覆盖。**它只是演示记忆出口长什么样，不是写入落点**——记忆出口写的是
   // 编排挂靠项目自己的记忆文件（2026-11-12 用户裁决：每项目各一份）。
@@ -442,11 +497,11 @@ async function runScaffold(
     await ensureExampleOrchestration(deps.orchestrations, row.id).catch(() => {});
   }
   await ensureBuiltinMcp(dir, deps.mcpEndpoint, row.token).catch(() => {});
-  await ensureGitignore(dir).catch(() => {});
+  await attempt(ensureGitignore(dir));
   // 采集面：出厂仓不装 hooks 的话，里面起的会话对 weave 完全不可见（无
   // SessionStart ⇒ 无会话行——用户在列表里找不到自己刚开的会话）。装法与
   // `weave init` 同源（组形/命令表示法/脚本正文都出自 harness 单源）。
-  if (apply) await attempt(ensureProjectCapture(dir));
+  if (apply) await attempt(ensureProjectCapture(dir, harnesses));
   // 手法库跨重装存活：首装检测到备份快照（local/handbook-backup/）即合并恢复
   // （同名巩固新者胜、createdAt 保留原值）；随后把当前态重新快照（首装前手动
   // learn 的零星条目也进快照）。恢复/备份失败不挡脚手架。
@@ -463,12 +518,19 @@ async function runScaffold(
     }
   })();
   if (apply) {
-    await attempt(
-      writeFileAtomic(
-        path.join(dir, coordinatorInstructionFile(dir)),
-        COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot()),
-      ),
-    );
+    const instructionFiles = [
+      ...new Set(harnesses.flatMap((h) => HARNESS_INSTRUCTION_FILES[h][0])),
+    ];
+    const legacyBody = COORDINATOR_PERSONA + handbookPersonaSection(getRpgHandbookRoot());
+    const managedBody = legacyBody + SESSION_CONTEXT_RULE;
+    for (const file of instructionFiles) {
+      await attempt(
+        writeManagedInstruction(path.join(dir, file), legacyBody, managedBody).then((r) => {
+          if (r.userContentPreserved) userContentPreserved = true;
+          return r;
+        }),
+      );
+    }
     await attempt(writeFileAtomic(path.join(dir, 'README.md'), COORDINATOR_README));
   }
   await mkdir(path.join(dir, '.weave'), { recursive: true });
@@ -484,6 +546,8 @@ async function runScaffold(
   }
   // 记录最后落：出厂文件全部写成才前移版本戳与库里的记录——中途失败就停在
   // 「待更新」，下一次 daemon 启动接着写。
+  const capture = apply ? await factoryCaptureStatusOf(dir, harnesses).catch(() => []) : [];
+  const trackedLocalFiles = apply ? await trackedIgnoredFiles(dir).catch(() => []) : [];
   if (apply && !applyFailed) {
     const stamped = await attempt(
       writeFileAtomic(
@@ -493,16 +557,49 @@ async function runScaffold(
     );
     if (stamped) {
       try {
+        const allPaths = factoryPaths(dir);
+        const machineFiles = allPaths.filter((rel) => !rel.endsWith('/SKILL.md'));
+        const skillFiles = allPaths.filter((rel) => rel.endsWith('/SKILL.md'));
         deps.projects.setMeta(row.id, {
           factoryStamp: {
             version: WEAVE_VERSION,
             fingerprint,
             appliedAt: new Date().toISOString(),
+            state: 'ready',
+            error: null,
+            userContentPreserved,
+            mirrorError: previousStamp?.mirrorError ?? null,
+            harnesses,
+            files: factoryFileHashesOf(dir, machineFiles) ?? {},
+            skills: skillFiles,
+            capture,
+            trackedLocalFiles,
           },
         });
-      } catch {
+      } catch (err) {
         applyFailed = true;
+        applyError = err instanceof Error ? err.message : String(err);
       }
+    }
+  }
+  if (apply && applyFailed) {
+    try {
+      deps.projects.setMeta(row.id, {
+        factoryStamp: {
+          version: previousStamp?.version ?? '',
+          fingerprint: previousStamp?.fingerprint ?? '',
+          appliedAt: previousStamp?.appliedAt ?? '',
+          state: 'failed',
+          error: applyError,
+          userContentPreserved,
+          mirrorError: previousStamp?.mirrorError ?? null,
+          harnesses,
+          capture,
+          trackedLocalFiles,
+        },
+      });
+    } catch {
+      // 记录失败不挡返回；状态仍落后待更新
     }
   }
   // git 化（2026-11-13 用户裁决）：内置仓默认进版本管理——无 .git 时 init +
@@ -517,7 +614,7 @@ async function runScaffold(
     rolesSeeded,
     skillsSeeded,
     reused: existing != null,
-    ...(applyFailed ? { factoryOutdated: true } : {}),
+    ...(applyFailed ? { factoryOutdated: true, ...(applyError ? { factoryError: applyError } : {}) } : {}),
   };
 }
 

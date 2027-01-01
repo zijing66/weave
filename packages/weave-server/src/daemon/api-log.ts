@@ -91,6 +91,34 @@ export interface ApiLogQuery {
   limit?: number;
 }
 
+/** 路径类键：值一律 `[redacted-path]`（日志是落盘面，不落真实路径）。 */
+const PATH_KEYS = new Set([
+  'path',
+  'paths',
+  'rel',
+  'relpath',
+  'relativepath',
+  'root',
+  'roots',
+  'cwd',
+  'dir',
+  'file',
+  'filepath',
+  'abspath',
+  'absolutepath',
+  'projectpath',
+  'rootpath',
+  'targetpath',
+  'sourcepath',
+  'entry',
+]);
+
+function redactPathValue(value: unknown): unknown {
+  if (typeof value === 'string') return '[redacted-path]';
+  if (Array.isArray(value)) return value.map((v) => (typeof v === 'string' ? '[redacted-path]' : scrub(v, 1)));
+  return value;
+}
+
 /** 超长/过深换占位符，凭据键打码；结果仍是可 JSON.stringify 的结构。 */
 function scrub(value: unknown, depth = 0): unknown {
   if (typeof value === 'string') {
@@ -106,7 +134,10 @@ function scrub(value: unknown, depth = 0): unknown {
     if (depth >= MAX_DEPTH) return '[depth-limited]';
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = REDACT_KEYS.has(k.toLowerCase()) ? '[redacted]' : scrub(v, depth + 1);
+      const key = k.toLowerCase();
+      if (REDACT_KEYS.has(key)) out[k] = '[redacted]';
+      else if (PATH_KEYS.has(key)) out[k] = redactPathValue(v);
+      else out[k] = scrub(v, depth + 1);
     }
     return out;
   }
@@ -122,11 +153,34 @@ function shapeBody(captured: string, totalBytes: number): unknown {
   }
 }
 
+function maskQueryValue(key: string): boolean {
+  return PATH_KEYS.has(key.toLowerCase());
+}
+
 /** 路径里的凭据段脱敏：webhook token 就是一条可直接重放的凭证，绝不落盘。 */
 export function maskPath(url: string): string {
-  return url
+  const masked = url
     .replace(/^(\/webhooks\/orchestrate\/)[^?]+/, '$1[redacted]')
     .replace(/^(\/webhooks\/extensions\/)[^?]+/, '$1[redacted]');
+  const q = masked.indexOf('?');
+  if (q < 0) return masked;
+  const base = masked.slice(0, q);
+  const query = masked
+    .slice(q + 1)
+    .split('&')
+    .map((part) => {
+      const eq = part.indexOf('=');
+      if (eq < 0) return part;
+      let key = part.slice(0, eq);
+      try {
+        key = decodeURIComponent(key);
+      } catch {
+        // malformed key 原样保留
+      }
+      return maskQueryValue(key) ? `${part.slice(0, eq)}=[redacted-path]` : part;
+    })
+    .join('&');
+  return `${base}?${query}`;
 }
 
 /** 本地小时戳文件名：`api-YYYY-MM-DDTHH.jsonl`。 */

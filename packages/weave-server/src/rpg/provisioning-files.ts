@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ import { BUILTIN_MCP_SERVERS, type BuiltinMcpServer } from '../install/builtin-m
 import { generateStatuslineScript } from '../statusline/generator.js';
 import { readStatuslineConfig } from '../statusline/manager.js';
 import { projectHarnessIdsSync } from '../daemon/project-harnesses.js';
-import { assetSurfaceFor } from '../surfaces.js';
+import { assetSurfaceFor, captureSurfaceFor } from '../surfaces.js';
 import type { ProjectRepository } from '../repositories/projects.js';
 
 /** 内置 MCP 端点（测试注入缝；缺省读 daemon state + auth.json）。 */
@@ -31,14 +32,77 @@ export interface McpEndpoint {
   token: string | null;
 }
 
+/** 协调者仓的接入 harness 集合（无 config.yaml 的老项目回落注册表首个，与 projectHarnessIds 同一判据）。 */
+export function coordinatorHarnesses(dir: string): Harness[] {
+  return projectHarnessIdsSync(dir);
+}
+
 /** 协调者仓的 harness（无 config.yaml 的老项目回落注册表首个，与 projectHarnessIds 同一判据）。 */
 export function coordinatorHarness(dir: string): Harness {
-  return projectHarnessIdsSync(dir)[0]!;
+  return coordinatorHarnesses(dir)[0]!;
 }
 
 /** 协调者仓的项目指令文件名（CLAUDE.md / AGENTS.md 由 core 表派生）。 */
 export function coordinatorInstructionFile(dir: string): string {
   return HARNESS_INSTRUCTION_FILES[coordinatorHarness(dir)][0];
+}
+
+export const MANAGED_BLOCK_START = '<!-- weave:managed:start -->';
+export const MANAGED_BLOCK_END = '<!-- weave:managed:end -->';
+
+export function renderManagedBlock(body: string): string {
+  return `${MANAGED_BLOCK_START}\n${body}\n${MANAGED_BLOCK_END}\n`;
+}
+
+function replaceManagedBlock(existing: string, block: string): string {
+  const start = existing.indexOf(MANAGED_BLOCK_START);
+  const end = existing.indexOf(MANAGED_BLOCK_END, start);
+  if (start < 0 || end < 0) return `${block}${existing}`;
+  const after = end + MANAGED_BLOCK_END.length;
+  const tail = existing.slice(after).replace(/^\r?\n/, '');
+  const before = existing.slice(0, start);
+  return `${before}${block}${tail}`;
+}
+
+/**
+ * 出厂指令文件托管块迁移：整文件旧人设 → 换成托管块；旧人设 + 用户追加 →
+ * 旧人设移进块、追加内容保留；用户改过旧人设 → 原样保留 + 末尾追加块并标
+ * userContentPreserved；已有托管块 → 只替换块内内容。
+ */
+export async function writeManagedInstruction(
+  file: string,
+  legacyBody: string,
+  newBody: string,
+): Promise<{ changed: boolean; userContentPreserved: boolean }> {
+  const block = renderManagedBlock(newBody);
+  let existing: string | null = null;
+  try {
+    existing = await readFile(file, 'utf-8');
+  } catch {
+    existing = null;
+  }
+  if (existing === null || existing === '') {
+    await writeFileAtomic(file, block);
+    return { changed: true, userContentPreserved: false };
+  }
+  if (existing.includes(MANAGED_BLOCK_START) && existing.includes(MANAGED_BLOCK_END)) {
+    const next = replaceManagedBlock(existing, block);
+    if (next === existing) return { changed: false, userContentPreserved: false };
+    await writeFileAtomic(file, next);
+    return { changed: true, userContentPreserved: false };
+  }
+  if (existing === legacyBody) {
+    await writeFileAtomic(file, block);
+    return { changed: true, userContentPreserved: false };
+  }
+  if (legacyBody && existing.startsWith(legacyBody)) {
+    const rest = existing.slice(legacyBody.length).replace(/^\r?\n+/, '');
+    await writeFileAtomic(file, rest ? `${block}\n${rest}` : block);
+    return { changed: true, userContentPreserved: false };
+  }
+  const sep = existing.endsWith('\n') ? '\n' : '\n\n';
+  await writeFileAtomic(file, `${existing}${sep}${block}`);
+  return { changed: true, userContentPreserved: true };
 }
 
 // ---- 内建仓库项目档 MCP + 托管 ignore（E4 验收⑥）----
@@ -139,6 +203,17 @@ const CAPTURE_COMPONENTS: InitComponents = {
   agentsMd: false,
 };
 
+export const SESSION_CONTEXT_RULE = `
+
+## 会话跨项目元信息维护
+
+- 仅当用户当前消息出现项目引用 \`#p<项目id>「项目名」\` 或会话引用 \`#<会话id>「会话名」\` 时处理：先解析被引用会话的所属项目 id，忽略当前会话所属项目、无效或重复引用。
+- 对每个候选项目调用 \`consider_session_project_context\`（weave-sessions）：\`added\` 已由服务端决策模型加入；\`skipped\` 不加；\`undecided\` 或 \`decided:'agent'\` 时自行判断该引用是否为当前任务真正需要的关联工作上下文（其代码/文件/记录会被查阅或修改），不是顺带提及。
+- 判断需要时先 \`get_session_project_context\` 取 revision，再把现有 \`projectIds\` 合并候选后调 \`save_session_project_context\`（去重、不含主仓、≤50）；revision 冲突时重读合并再写。不需要则不写。
+- 用户明确要求取消某关联时，从 \`projectIds\` 移除对应 id 后保存；未出现引用或无法解析时不改元信息，不猜主仓。
+- 主仓只能在新建会话时选择，agent 不改写；元信息仅作工作上下文参考，不是权限范围。
+`;
+
 export const COORDINATOR_README =
   '# 超级代理仓库（上帝）\n\nteams/ 团队声明 · agents/roles/ 内置角色插件 · agents/handbook/ 手法库 · playbooks/ 任务剧本 · state/ 运行素材 · projects/ 主项目管理（projects/<项目>/<会话>/ 收各项目所有会话的全局产物）\n';
 
@@ -156,6 +231,7 @@ function computeFactoryFingerprint(): string {
         COORDINATOR_SKILLS.map((s) => [s.name, s.body]),
         BUILTIN_ROLE_TEMPLATES,
         COORDINATOR_README,
+        SESSION_CONTEXT_RULE,
         generateHookHandler(WEAVE_VERSION),
         generateSettingsJson({
           components: CAPTURE_COMPONENTS,
@@ -172,25 +248,41 @@ function computeFactoryFingerprint(): string {
 
 export const FACTORY_FINGERPRINT = computeFactoryFingerprint();
 
-/**
- * 原子写：先写同目录临时文件再 rename 顶替。仓里随时有会话在读配置与采集脚本，
- * 不能让它们读到写了一半的文件。rename 失败重试一拍——Windows 上杀软/索引器
- * 可能正占着刚落盘的临时文件。
- */
-export async function writeFileAtomic(file: string, content: string): Promise<void> {
-  const tmp = `${file}.${process.pid}.tmp`;
-  await writeFile(tmp, content, 'utf-8');
+const writeChains = new Map<string, Promise<void>>();
+
+async function writeFileAtomicOnce(file: string, content: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await rename(tmp, file);
-  } catch (first) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await writeFile(tmp, content, 'utf-8');
     try {
       await rename(tmp, file);
-    } catch {
-      await rm(tmp, { force: true }).catch(() => {});
-      throw first;
+    } catch (first) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      try {
+        await rename(tmp, file);
+      } catch {
+        throw first;
+      }
     }
+  } finally {
+    await rm(tmp, { force: true }).catch(() => {});
   }
+}
+
+/**
+ * 原子写：随机临时后缀 + 同路径串行化，先写再 rename。仓里随时有会话在读配置与
+ * 采集脚本，不能让它们读到写了一半的文件。
+ */
+export async function writeFileAtomic(file: string, content: string): Promise<void> {
+  const key = path.resolve(file);
+  const prev = writeChains.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(() => writeFileAtomicOnce(file, content));
+  writeChains.set(key, next);
+  const cleanup = (): void => {
+    if (writeChains.get(key) === next) writeChains.delete(key);
+  };
+  next.then(cleanup, cleanup);
+  return next;
 }
 
 /**
@@ -220,46 +312,124 @@ export async function ensureGitignore(dir: string): Promise<void> {
  * 底条只读渲染脚本的 git 缓存、不做第二份探测——不装脚本底条连 git 块都没有，
  * 当初「对话页有它即可」的前提不成立）。
  */
-export async function ensureProjectCapture(dir: string): Promise<void> {
-  const harness = coordinatorHarness(dir);
-  const projectDir = path.join(dir, HARNESS_DIRS[harness].projectDir);
-  const helpersDir = path.join(projectDir, 'helpers');
-  await mkdir(helpersDir, { recursive: true });
-  await writeFileAtomic(
-    path.join(helpersDir, 'hook-handler.cjs'),
-    generateHookHandler(WEAVE_VERSION, harness),
-  );
-  const file = path.join(projectDir, 'settings.json');
-  let existing: Record<string, unknown> = {};
-  try {
-    const parsed = JSON.parse(await readFile(file, 'utf-8')) as unknown;
-    if (parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      existing = parsed as Record<string, unknown>;
+export async function ensureProjectCapture(
+  dir: string,
+  harnesses: readonly Harness[] = coordinatorHarnesses(dir),
+): Promise<void> {
+  for (const harness of harnesses) {
+    if (captureSurfaceFor(harness)?.supportsProjectCapture !== true) continue;
+    const projectDir = path.join(dir, HARNESS_DIRS[harness].projectDir);
+    const helpersDir = path.join(projectDir, 'helpers');
+    await mkdir(helpersDir, { recursive: true });
+    await writeFileAtomic(
+      path.join(helpersDir, 'hook-handler.cjs'),
+      generateHookHandler(WEAVE_VERSION, harness),
+    );
+    const file = path.join(projectDir, 'settings.json');
+    let existing: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(await readFile(file, 'utf-8')) as unknown;
+      if (parsed != null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existing = parsed as Record<string, unknown>;
+      }
+    } catch {
+      /* 缺文件/坏文件 = 新建 */
     }
-  } catch {
-    /* 缺文件/坏文件 = 新建 */
+    const platform: PlatformInfo = {
+      os: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux',
+      arch: process.arch === 'arm64' ? 'arm64' : 'x64',
+      nodeVersion: process.version,
+      shell: process.platform === 'win32' ? 'powershell' : 'sh',
+      homeDir: homedir(),
+      configDir: homedir(),
+    };
+    const generated = generateSettingsJson({
+      components: CAPTURE_COMPONENTS,
+      hooks: DEFAULT_HOOKS,
+      platform,
+      helpersDir,
+    });
+    const merged = mergeSettingsJson(existing, generated);
+    // statusline 脚本与普通仓同一套：读生效配置（出厂仓无本地档 = 跟随全局模板）
+    // 生成落盘；mergeSettingsJson 生成的 statusLine 键指向它，保留不摘——对话页
+    // 底条的 git 块只读渲染脚本写的缓存（单源，不二探），不装脚本 = 底条缺席。
+    const statusline = generateStatuslineScript(await readStatuslineConfig(dir));
+    await writeFileAtomic(path.join(helpersDir, 'statusline.cjs'), statusline);
+    await writeFileAtomic(file, `${JSON.stringify(merged, null, 2)}\n`);
   }
-  const platform: PlatformInfo = {
-    os: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux',
-    arch: process.arch === 'arm64' ? 'arm64' : 'x64',
-    nodeVersion: process.version,
-    shell: process.platform === 'win32' ? 'powershell' : 'sh',
-    homeDir: homedir(),
-    configDir: homedir(),
-  };
-  const generated = generateSettingsJson({
-    components: CAPTURE_COMPONENTS,
-    hooks: DEFAULT_HOOKS,
-    platform,
-    helpersDir,
+}
+
+export interface FactoryCaptureStatus {
+  harness: Harness;
+  captureInstalled: boolean;
+  helperPresent: boolean;
+  scriptVersion: string | null;
+  scriptVersionBehind: boolean;
+  /** codex 信任状态：null = 未知/未确认（weave 不代签）。 */
+  hooksTrusted: boolean | null;
+}
+
+export async function factoryCaptureStatusOf(
+  dir: string,
+  harnesses: readonly Harness[],
+  home: string = homedir(),
+): Promise<FactoryCaptureStatus[]> {
+  const out: FactoryCaptureStatus[] = [];
+  for (const harness of harnesses) {
+    const surface = captureSurfaceFor(harness);
+    if (!surface) {
+      out.push({
+        harness,
+        captureInstalled: false,
+        helperPresent: false,
+        scriptVersion: null,
+        scriptVersionBehind: false,
+        hooksTrusted: null,
+      });
+      continue;
+    }
+    const health = await surface
+      .scriptHealth({ home, projectPath: dir })
+      .catch(() => null);
+    const installed = await surface
+      .readUserCapture({ home })
+      .then((s) => s.installed && s.helperPresent)
+      .catch(() => false);
+    const projectInstalled = health?.source === 'project' && health.present && health.weaveOwned;
+    const captureInstalled = projectInstalled || installed;
+    const version = health?.generatedVersion ?? null;
+    const hooksTrusted = surface.readHooksTrust
+      ? await surface.readHooksTrust({ home }).catch(() => null)
+      : null;
+    out.push({
+      harness,
+      captureInstalled,
+      helperPresent: health?.present === true || installed,
+      scriptVersion: version,
+      scriptVersionBehind: version != null && version !== WEAVE_VERSION,
+      hooksTrusted,
+    });
+  }
+  return out;
+}
+
+export async function trackedIgnoredFiles(dir: string): Promise<string[]> {
+  return new Promise<string[]>((resolve) => {
+    const child = spawn('git', ['-C', dir, 'ls-files', '-ci', '--exclude-standard'], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let out = '';
+    child.stdout?.setEncoding('utf-8');
+    child.stdout?.on('data', (chunk: string) => {
+      out += chunk;
+    });
+    child.on('error', () => resolve([]));
+    child.on('close', (code) => {
+      if (code !== 0) return resolve([]);
+      resolve(out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+    });
   });
-  const merged = mergeSettingsJson(existing, generated);
-  // statusline 脚本与普通仓同一套：读生效配置（出厂仓无本地档 = 跟随全局模板）
-  // 生成落盘；mergeSettingsJson 生成的 statusLine 键指向它，保留不摘——对话页
-  // 底条的 git 块只读渲染脚本写的缓存（单源，不二探），不装脚本 = 底条缺席。
-  const statusline = generateStatuslineScript(await readStatuslineConfig(dir));
-  await writeFileAtomic(path.join(helpersDir, 'statusline.cjs'), statusline);
-  await writeFileAtomic(file, `${JSON.stringify(merged, null, 2)}\n`);
 }
 
 /**
@@ -267,10 +437,24 @@ export async function ensureProjectCapture(dir: string): Promise<void> {
  * 文件：仓里的文件 superagent 会话改得到、git 也回退得了，只信文件会把「已经
  * 更新过」判丢。
  */
+export interface FactoryFileHash {
+  desired: string;
+  applied: string;
+}
+
 export interface FactoryStamp {
   version: string;
   fingerprint: string;
   appliedAt: string;
+  state?: 'ready' | 'applying' | 'failed';
+  error?: string | null;
+  userContentPreserved?: boolean;
+  mirrorError?: string | null;
+  harnesses?: Harness[];
+  files?: Record<string, FactoryFileHash>;
+  skills?: string[];
+  capture?: FactoryCaptureStatus[];
+  trackedLocalFiles?: string[];
 }
 
 /** 出厂物化版本戳（`<dir>/.weave/scaffold-version`）：仓侧的对证——库里的记录
@@ -292,13 +476,21 @@ export async function readFactoryStamp(dir: string): Promise<string | null> {
 export function appliedStampOf(projects: ProjectRepository, dir: string): FactoryStamp | null {
   const row = projects.getByPath(dir);
   const raw = (row && projects.getMeta(row.id)?.factoryStamp) as Partial<FactoryStamp> | undefined;
-  return typeof raw?.version === 'string' && typeof raw.fingerprint === 'string'
-    ? { version: raw.version, fingerprint: raw.fingerprint, appliedAt: raw.appliedAt ?? '' }
-    : null;
+  if (typeof raw?.version !== 'string' || typeof raw.fingerprint !== 'string') return null;
+  return {
+    ...raw,
+    version: raw.version,
+    fingerprint: raw.fingerprint,
+    appliedAt: raw.appliedAt ?? '',
+  };
 }
 
 export const fingerprintOf = (deps: { factoryFingerprint?: string }): string =>
   deps.factoryFingerprint ?? FACTORY_FINGERPRINT;
+
+function sha256Of(content: string): string {
+  return createHash('sha256').update(content).digest('hex');
+}
 
 /** 出厂内容是否待更新（脚手架与 `factory-status` 同一份判据）。 */
 export async function needsFactoryApply(
@@ -306,12 +498,49 @@ export async function needsFactoryApply(
   dir: string,
   fingerprint: string,
 ): Promise<boolean> {
-  return (
+  if (
     applied === null ||
     applied.version !== WEAVE_VERSION ||
     applied.fingerprint !== fingerprint ||
-    (await readFactoryStamp(dir)) !== applied.version
-  );
+    (await readFactoryStamp(dir)) !== applied.version ||
+    applied.state === 'failed' ||
+    applied.state === 'applying'
+  ) {
+    return true;
+  }
+  const harnesses = coordinatorHarnesses(dir);
+  if (applied.harnesses) {
+    const a = [...applied.harnesses].sort().join(',');
+    const b = [...harnesses].sort().join(',');
+    if (a !== b) return true;
+  }
+  if (applied.files) {
+    for (const [rel, entry] of Object.entries(applied.files)) {
+      const content = await readFile(path.join(dir, rel), 'utf-8').catch(() => null);
+      if (content === null || sha256Of(content) !== entry.applied) return true;
+    }
+  }
+  if (applied.skills) {
+    for (const rel of applied.skills) {
+      const ok = await stat(path.join(dir, rel)).then((s) => s.isFile(), () => false);
+      if (!ok) return true;
+    }
+  }
+  return false;
+}
+
+/** 出厂清单哈希（desired/applied 哈希落库用）。 */
+export function factoryFileHashesOf(dir: string, files: readonly string[]): FactoryStamp['files'] {
+  const out: Record<string, FactoryFileHash> = {};
+  for (const rel of files) {
+    try {
+      const content = readFileSync(path.join(dir, rel), 'utf-8');
+      out[rel] = { desired: sha256Of(content), applied: sha256Of(content) };
+    } catch {
+      // 缺失文件由 needsFactoryApply 另行判
+    }
+  }
+  return out;
 }
 
 /**
@@ -375,19 +604,32 @@ export async function ensureGitRepo(dir: string, refresh: boolean): Promise<void
 
 /** 更新时会重写的出厂文件（补提交的路径白名单）。`agents/roles/` 下与用户角色仓
  *  同层，只能逐个列内置模板，不能整目录 add。 */
-function factoryPaths(dir: string): string[] {
-  const harness = coordinatorHarness(dir);
-  const projectDir = HARNESS_DIRS[harness].projectDir;
-  const skillsRoot = assetSurfaceFor(harness).projectSkillsRoots()[0]!;
+export function factoryPaths(dir: string): string[] {
+  const harnesses = coordinatorHarnesses(dir);
+  const instructionFiles = new Set<string>();
+  const skillRoots = new Set<string>();
+  const captureDirs = new Set<string>();
+  for (const harness of harnesses) {
+    for (const f of HARNESS_INSTRUCTION_FILES[harness]) instructionFiles.add(f);
+    for (const root of assetSurfaceFor(harness).projectSkillsRoots()) skillRoots.add(root);
+    if (captureSurfaceFor(harness)?.supportsProjectCapture === true) {
+      captureDirs.add(HARNESS_DIRS[harness].projectDir);
+    }
+  }
   return [
-    HARNESS_INSTRUCTION_FILES[harness][0],
+    ...instructionFiles,
     'README.md',
-    `${projectDir}/settings.json`,
-    `${projectDir}/helpers/hook-handler.cjs`,
-    `${projectDir}/helpers/statusline.cjs`,
+    '.gitignore',
+    ...[...captureDirs].flatMap((projectDir) => [
+      `${projectDir}/settings.json`,
+      `${projectDir}/helpers/hook-handler.cjs`,
+      `${projectDir}/helpers/statusline.cjs`,
+    ]),
     '.weave/scaffold-version',
     ...BUILTIN_ROLE_TEMPLATES.map((tpl) => `agents/roles/${tpl.id}/weave-plugin.json`),
-    ...COORDINATOR_SKILLS.map((skill) => `${skillsRoot}/${skill.name}/SKILL.md`),
+    ...[...skillRoots].flatMap((root) =>
+      COORDINATOR_SKILLS.map((skill) => `${root}/${skill.name}/SKILL.md`),
+    ),
   ];
 }
 

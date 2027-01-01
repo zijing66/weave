@@ -6,6 +6,7 @@ import { getDataDir, getHooksDir } from '../db/paths.js';
 import type { ProjectRow, ProjectRepository } from '../repositories/projects.js';
 import { liveVisualRefOf, type VisualRef } from './visualizations.js';
 import type { SessionRepository } from '../repositories/sessions.js';
+import type { MirrorSessionContext } from '../daemon/session-context.js';
 import type { HookRuleRegistry } from './registry.js';
 import type { HookEventBus } from './bus.js';
 import { projectLabel } from './match.js';
@@ -68,6 +69,8 @@ export interface HookMirrorDoc {
    * （老 mirror），缺席 = 不续投。
    */
   visualizations?: Record<string, VisualRef>;
+  /** 会话 → 跨项目元信息快照（只放可用项目；键 = 真实 sessionId）。 */
+  sessionContexts?: Record<string, MirrorSessionContext>;
 }
 
 /**
@@ -80,6 +83,7 @@ export function buildMirrorDoc(
   rules: HookRule[],
   pendingTitles: Record<string, string>,
   visualizations: Record<string, VisualRef> = {},
+  sessionContexts: Record<string, MirrorSessionContext> = {},
 ): HookMirrorDoc {
   const mirrored: MirrorRule[] = [];
   for (const rule of [...rules].sort((a, b) => b.priority - a.priority)) {
@@ -104,6 +108,7 @@ export function buildMirrorDoc(
     pendingTitles,
     rules: mirrored,
     visualizations,
+    ...(Object.keys(sessionContexts).length > 0 ? { sessionContexts } : {}),
   };
 }
 
@@ -113,6 +118,7 @@ export interface MirrorWriterDeps {
   projects: Pick<ProjectRepository, 'list' | 'getById'>;
   rules: Pick<HookRuleRegistry, 'list'>;
   sessions: Pick<SessionRepository, 'mirrorRows' | 'getBySessionId'>;
+  sessionContexts?: { mirrorContextsForHost(hostProjectId: number): Record<string, MirrorSessionContext> };
 }
 
 /**
@@ -135,9 +141,9 @@ export class MirrorWriter {
     }
   }
 
-  syncProject(projectId: number): void {
+  syncProject(projectId: number): boolean {
     const project = this.deps.projects.getById(projectId);
-    if (!project || project.archivedAt) return; // 归档项目不喂镜像（文件已随归档焚毁）
+    if (!project || project.archivedAt) return false; // 归档项目不喂镜像（文件已随归档焚毁）
     const pendingTitles: Record<string, string> = {};
     const visualizations: Record<string, VisualRef> = {};
     for (const session of this.deps.sessions.mirrorRows(projectId)) {
@@ -147,21 +153,27 @@ export class MirrorWriter {
       const ref = session.visualRef ? liveVisualRefOf(session.visualRef) : null;
       if (ref) visualizations[session.sessionId] = ref;
     }
-    this.write(
+    const sessionContexts = this.deps.sessionContexts?.mirrorContextsForHost(project.id) ?? {};
+    return this.write(
       project.token,
-      buildMirrorDoc(project, this.deps.rules.list(), pendingTitles, visualizations),
+      buildMirrorDoc(project, this.deps.rules.list(), pendingTitles, visualizations, sessionContexts),
     );
   }
 
-  write(token: string, doc: HookMirrorDoc): void {
+  write(token: string, doc: HookMirrorDoc): boolean {
     try {
       const target = mirrorPathOf(hooksRoot(this.dataDir), hookShardId(token));
       mkdirSync(join(hooksRoot(this.dataDir), 'mirror'), { recursive: true });
-      const tmp = `${target}.tmp`;
-      writeFileSync(tmp, JSON.stringify(doc));
+      const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+      const text = JSON.stringify(doc);
+      writeFileSync(tmp, text);
       renameSync(tmp, target);
+      const readBack = readFileSync(target, 'utf-8');
+      if (readBack !== text) throw new Error('mirror read-back mismatch');
+      return true;
     } catch {
-      // mirror 写失败 = 注入降级，采集不受影响
+      // mirror 写失败 = 注入降级，采集不受影响；调用方据返回值记 mirrorError
+      return false;
     }
   }
 

@@ -81,6 +81,9 @@ export interface AttachSpec {
 /** 一条项目内路径的类型（`PathRefSpec.kinds` 的取值）。 */
 export type PathRefKind = 'file' | 'dir';
 
+/** 引用的路径基准：项目相对（缺省）或绝对路径。 */
+export type PathRefBase = 'project' | 'absolute';
+
 /** 引用的一段行区间：1 基、含两端（`start === end` 即单行）。 */
 export interface PathRefLines {
   start: number;
@@ -98,14 +101,21 @@ export interface PathRefSpec {
   readonly kinds: readonly PathRefKind[];
   /** 认不认行区间（false = 选择器只给整文件/整目录引用，不摆设行号选择）。 */
   readonly lines: boolean;
-  /** 贴进 prompt 的表达式；path 为项目相对路径（会话 cwd = 项目根）。 */
-  expression(input: { path: string; kind: PathRefKind; lines?: PathRefLines }): string;
+  /** 认不认绝对路径引用（false = 跨项目/绝对路径入口置灰）。 */
+  readonly absolute: boolean;
+  /** 贴进 prompt 的表达式；base 缺省 project（path 为项目相对路径）。 */
+  expression(input: {
+    path: string;
+    kind: PathRefKind;
+    lines?: PathRefLines;
+    base?: PathRefBase;
+  }): string;
   /**
    * `expression` 的逆运算：从一段**现成文本**里认出引用表达式（粘贴回填 /
    * 取回队列消息时把表达式还原成胶囊）。只认文法、不问存在——「这个路径真在
    * 项目里吗」是调用方拿文件索引判的，不归文法。
    */
-  recognize(text: string): RecognizedRef[];
+  recognize(text: string, opts?: { base?: PathRefBase }): RecognizedRef[];
 }
 
 /** `PathRefSpec.recognize` 认出的一处引用：`start`/`end` 是在原文里的下标区间。 */
@@ -117,6 +127,8 @@ export interface RecognizedRef {
   path: string;
   kind: PathRefKind;
   lines?: PathRefLines;
+  /** 绝对模式返回 `'absolute'`；项目相对模式保持缺席。 */
+  base?: PathRefBase;
 }
 
 /**

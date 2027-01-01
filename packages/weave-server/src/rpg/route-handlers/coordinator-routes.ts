@@ -45,6 +45,12 @@ export async function handleRpgCoordinatorRoutes(
       factoryOutdated: status.outdated,
       stamp: status.applied?.version ?? null,
       weaveVersion: WEAVE_VERSION,
+      state: status.state,
+      error: status.error,
+      userContentPreserved: status.userContentPreserved,
+      mirrorError: status.mirrorError,
+      capture: status.capture,
+      trackedLocalFiles: status.trackedLocalFiles,
     });
     return true;
   }

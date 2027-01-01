@@ -148,6 +148,7 @@ export async function handleProjectLifecycleRoutes(
     for (const session of deps.hookSessions?.list(project.id) ?? []) {
       deps.transcriptStore?.deleteScope(session.sessionId);
       deps.sessionArtifacts?.deleteBySession(session.sessionId);
+      deps.sessionContexts?.deleteSessionContext(session.sessionId);
     }
     const sessions = deps.hookSessions?.removeByProject(project.id) ?? 0;
     deps.transcriptStore?.pruneOrphans(new Set(deps.hookSessions?.allSessionIds() ?? []));
@@ -160,6 +161,7 @@ export async function handleProjectLifecycleRoutes(
       /* 项目缓存可重建；删失败不拦归档 */
     }
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
+    deps.hookMirror?.syncAll();
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });
     sendJson(res, 200, {
@@ -183,7 +185,7 @@ export async function handleProjectLifecycleRoutes(
       return true; // 幂等：活跃项目的恢复是 no-op
     }
     deps.projects.setArchived(project.id, false);
-    deps.hookMirror?.syncProject(project.id);
+    deps.hookMirror?.syncAll();
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });
     sendJson(res, 200, { project: deps.projects.getById(project.id) });
@@ -204,8 +206,10 @@ export async function handleProjectLifecycleRoutes(
       return true;
     }
     purgeProjectPipeline(deps.hooksDir ?? hooksRoot(), project.token);
+    deps.sessionContexts?.purgeHostProject(project.id);
     await deps.architecture?.onProjectDeleted(project.id, project.path);
     deps.projects.remove(project.id);
+    deps.hookMirror?.syncAll();
     deps.watch?.reconcile();
     deps.dataBus?.emit({ key: 'projects' });
     sendJson(res, 200, { ok: true });

@@ -18,25 +18,40 @@ export interface FileListingState {
   error: string | null;
 }
 
-/** 目录列表 / 搜索的查询域：防抖、首拍 fresh 预热、错误与加载态。 */
-export function useFileListing(projectId: number, dir: string, query: string): FileListingState {
+/** 目录列表 / 搜索的查询域：防抖、首拍 fresh 预热、错误与加载态。
+ *  数据按 projectId + rootId 归属：切项目时旧项目的迟到响应与占位数据都丢弃。 */
+export function useFileListing(
+  projectId: number,
+  rootId: string,
+  dir: string,
+  query: string,
+): FileListingState {
   const debouncedQ = useDebouncedQuery(query);
   const firstLoad = useRef(true);
-  const lastListing = useRef<ProjectFileListing | null>(null);
+  const lastListing = useRef<{ id: string; data: ProjectFileListing } | null>(null);
+  const id = `${projectId}|${rootId}`;
+  const loadedId = useRef(id);
+  if (loadedId.current !== id) {
+    loadedId.current = id;
+    lastListing.current = null;
+  }
   const result = useQuery({
-    queryKey: projectFilesQueryKey(projectId, { dir, q: debouncedQ }),
+    queryKey: [...projectFilesQueryKey(projectId, { dir, q: debouncedQ }), rootId],
     queryFn: async ({ signal }) => {
       const fresh = firstLoad.current;
       firstLoad.current = false;
-      return fetchProjectFilesListing(projectId, { dir, q: debouncedQ, fresh }, signal);
+      const data = await fetchProjectFilesListing(projectId, { dir, q: debouncedQ, fresh }, signal);
+      return { id, data };
     },
     staleTime: 0,
     gcTime: 0,
     retry: false,
     placeholderData: keepPreviousData,
   });
-  if (result.data && !result.isPlaceholderData) lastListing.current = result.data;
-  const base = result.data ?? lastListing.current;
+  const payload = result.data;
+  const sameId = payload?.id === id;
+  if (payload && sameId && !result.isPlaceholderData) lastListing.current = payload;
+  const base = sameId ? (payload?.data ?? lastListing.current?.data) : undefined;
   const error = result.isError
     ? result.error instanceof Error
       ? result.error.message
@@ -44,13 +59,13 @@ export function useFileListing(projectId: number, dir: string, query: string): F
     : null;
   return {
     q: debouncedQ,
-    listing: result.data && !result.isPlaceholderData ? result.data : null,
-    entries: result.isError ? [] : (result.data?.entries ?? base?.entries ?? []),
+    listing: result.data && sameId && !result.isPlaceholderData ? result.data.data : null,
+    entries: result.isError || !sameId ? [] : (result.data?.data.entries ?? lastListing.current?.data.entries ?? []),
     rootPath: base?.root ?? '',
     total: base?.total ?? 0,
     capped: base?.capped ?? false,
     truncated: base?.truncated ?? false,
-    loading: result.isFetching,
+    loading: result.isFetching || !sameId,
     error,
   };
 }

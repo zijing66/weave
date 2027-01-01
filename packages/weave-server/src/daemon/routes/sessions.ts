@@ -665,6 +665,7 @@ export async function handleSessionRoutes(
         uploads: deps.uploads,
         transcriptStore: deps.transcriptStore,
         artifacts: deps.sessionArtifacts,
+        sessionContexts: deps.sessionContexts,
       },
       sessionId,
     );

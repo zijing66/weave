@@ -13,6 +13,7 @@ import { OrchestrationRepository, OrchestrationRunRepository } from './repositor
 import { SideQuestionRepository } from './repositories/side-questions.js';
 import { generateToken } from './daemon/auth.js';
 import { purgeProjectPipeline } from './daemon/hook-pipeline.js';
+import { SessionProjectContextService } from './daemon/session-context.js';
 import { hooksRoot } from './hooks/mirror.js';
 
 export interface RegisterResult {
@@ -106,7 +107,12 @@ export function unregisterProject(
         session_id: string;
       }>
     ).map((r) => String(r.session_id));
-    for (const sessionId of sessionIds) deleteSessionArtifacts(db, sessionId);
+    const sessionContexts = new SessionProjectContextService(db, { projects });
+    for (const sessionId of sessionIds) {
+      deleteSessionArtifacts(db, sessionId);
+      sessionContexts.deleteSessionContext(sessionId);
+    }
+    sessionContexts.purgeHostProject(row.id);
     const sessions = new SessionRepository(db).removeByProject(row.id);
     deleteTranscriptScopes(
       transcriptStorePath ?? transcriptStorePathFor(dbPath),

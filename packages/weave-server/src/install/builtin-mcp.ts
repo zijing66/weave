@@ -34,7 +34,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-sessions',
     description:
-      '活会话的观察/投递/问答/中断/订阅/改动汇总与检索，含交互式 MCP App 卡片（request_user_input 提问表单、list_questions 待答问题作答）（项目 token 调用时只作用于本项目；superagent 可跨项目）。Observe/deliver/answer/interrupt/subscribe live sessions with interactive MCP App cards (request_user_input forms, list_questions answers), summarize edits and search (project-scoped unless superagent).',
+      '活会话的观察/投递/问答/中断/订阅/改动汇总与检索，含超级代理会话跨项目元信息读写与决策模型候选判断（get/save/consider_session_project_context，仅模型可见），以及交互式 MCP App 卡片（request_user_input 提问表单、list_questions 待答问题作答）（项目 token 调用时只作用于本项目；superagent 可跨项目）。Observe/deliver/answer/interrupt/subscribe live sessions, maintain superagent session cross-project metadata via decision model, with interactive MCP App cards and search (project-scoped unless superagent).',
     path: '/mcp/sessions',
     audience: 'universal',
     roleRepo: true,
@@ -42,7 +42,7 @@ export const BUILTIN_MCP_SERVERS: readonly BuiltinMcpServer[] = [
   {
     name: 'weave-projects',
     description:
-      '项目/harness 配置（词表粒度读写）/weave 插件装卸/skill 清单/资源市场（项目 token 调用时项目与会话资源限本项目；插件与市场为全局面）。Project/harness config at vocabulary granularity, plugin install/uninstall, skill listing, resource market (project-scoped unless superagent).',
+      '项目列表（支持 query 与 superagent 过滤）/harness 配置（词表粒度读写）/weave 插件装卸/skill 清单/资源市场（项目 token 调用时项目与会话资源限本项目；插件与市场为全局面）。Projects (query and superagent filters), harness config at vocabulary granularity, plugin install/uninstall, skill listing, resource market (project-scoped unless superagent).',
     path: '/mcp/projects',
     audience: 'universal',
     roleRepo: true,

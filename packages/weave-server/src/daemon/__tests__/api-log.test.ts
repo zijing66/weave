@@ -317,6 +317,38 @@ describe('截断与脱敏', () => {
     const [entry] = entriesOf(dir);
     expect(entry!.res).toBe(`[truncated body ${JSON.stringify(payload).length} bytes]`);
   });
+
+  it('路径 query / body 脱敏：真实路径不落盘，其它字段保留', async () => {
+    const dir = tmpDir();
+    const logger = new ApiLogger({ dir });
+    const server = await withServer(logger, (req, res) => {
+      void (async () => {
+        await readBody(req);
+        sendJson(res, 200, { ok: true, path: 'C:\\Users\\me\\secret.txt', name: 'keep' });
+      })();
+    });
+    try {
+      await fetch(
+        `${server.url}/projects/1/file?path=${encodeURIComponent('C:\\Users\\me\\secret.txt')}&x=1`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: 'C:\\Users\\me\\secret.txt', dir: 'src', name: 'keep' }),
+        },
+      );
+      await logger.onIdle();
+    } finally {
+      await server.close();
+    }
+    const [entry] = entriesOf(dir);
+    expect(entry!.path).toBe('/projects/1/file?path=[redacted-path]&x=1');
+    expect(entry!.req).toEqual({ path: '[redacted-path]', dir: '[redacted-path]', name: 'keep' });
+    expect(entry!.res).toEqual({ ok: true, path: '[redacted-path]', name: 'keep' });
+    const raw = readdirSync(dir)
+      .map((n) => readFileSync(path.join(dir, n), 'utf8'))
+      .join('');
+    expect(raw).not.toContain('secret.txt');
+  });
 });
 
 describe('query', () => {

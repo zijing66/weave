@@ -31,8 +31,14 @@ export const PROJECTS_TOOLS = [
   {
     name: 'list_projects',
     description:
-      "List registered projects with initialized harnesses and capability info; resolve repository to projectId/path before starting or dispatching sessions.",
-    inputSchema: { type: 'object', properties: {} },
+      "List registered projects with initialized harnesses and capability info; resolve repository to projectId/path before starting or dispatching sessions. Optional case-insensitive query matches name or path substring; optional superagent=true/false filters by kind.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'case-insensitive substring of project name or path' },
+        superagent: { type: 'boolean', description: 'filter superagent projects (true) or normal projects (false)' },
+      },
+    },
     outputSchema: {
       type: 'object',
       properties: { projects: { type: 'array', items: PROJECT_REF } },
@@ -365,19 +371,30 @@ function postProcess(name: string, data: unknown, args: Args): unknown {
   switch (name) {
     case 'list_projects': {
       const rows = (data as { projects: Array<Record<string, unknown>> }).projects;
+      const query = str(args.query)?.trim().toLowerCase();
+      const superagent = typeof args.superagent === 'boolean' ? args.superagent : undefined;
       return {
-        projects: rows.map((p) => ({
-          id: p.id,
-          path: p.path,
-          name: p.name,
-          source: p.source,
-          registeredAt: p.registeredAt,
-          lastSeenAt: p.lastSeenAt,
-          archivedAt: p.archivedAt,
-          hidden: p.hidden,
-          superagent: p.superagent === true,
-          harnesses: p.harnesses,
-        })),
+        projects: rows
+          .filter((p) => {
+            if (superagent !== undefined && (p.superagent === true) !== superagent) return false;
+            if (!query) return true;
+            return (
+              String(p.name ?? '').toLowerCase().includes(query) ||
+              String(p.path ?? '').toLowerCase().includes(query)
+            );
+          })
+          .map((p) => ({
+            id: p.id,
+            path: p.path,
+            name: p.name,
+            source: p.source,
+            registeredAt: p.registeredAt,
+            lastSeenAt: p.lastSeenAt,
+            archivedAt: p.archivedAt,
+            hidden: p.hidden,
+            superagent: p.superagent === true,
+            harnesses: p.harnesses,
+          })),
       };
     }
     case 'get_project': {

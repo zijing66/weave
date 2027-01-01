@@ -46,6 +46,8 @@ export interface CaptureScriptHealth {
  */
 export interface CaptureSurface {
   readonly harness: Harness;
+  /** 项目档采集是否可用（claude 项目 settings；缺省 false = 只有 user 档）。 */
+  readonly supportsProjectCapture?: boolean;
   /** user 档采集状态。 */
   readUserCapture(deps?: CaptureDeps): Promise<CaptureState>;
   /** 幂等安装：user 级 helper 脚本 + user settings 采集组（version 语义参数，脚本标记用）。 */
@@ -56,6 +58,8 @@ export interface CaptureSurface {
   stripProjectCapture(projectPath: string): Promise<void>;
   /** 生效采集脚本的健康（诊断面；`projectPath` 缺省只判 user 档）。 */
   scriptHealth(deps?: CaptureDeps & { projectPath?: string }): Promise<CaptureScriptHealth>;
+  /** 宿主 hooks 信任态（只读；true/false/null=未知；无信任闸的 harness 不实现）。 */
+  readHooksTrust?(deps?: CaptureDeps): Promise<boolean | null>;
 }
 
 

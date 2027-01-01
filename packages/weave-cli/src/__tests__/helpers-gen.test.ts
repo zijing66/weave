@@ -223,6 +223,41 @@ describe('hook-handler.cjs 端到端（零 daemon）', () => {
     expect(readFileSync(inboxPath(), 'utf8').trim().split('\n')).toHaveLength(2);
   });
 
+  it('sessionContexts 快照在可注入事件注入（含主仓/关联项目/生效声明），无快照不注入', async () => {
+    writeMirror({
+      version: 1,
+      project: 'proj',
+      pendingTitles: {},
+      rules: [],
+      sessionContexts: {
+        's-ctx': {
+          revision: 3,
+          asOf: new Date().toISOString(),
+          primary: { id: 1, name: 'main', root: 'D:/main' },
+          projects: [{ id: 2, name: 'other', root: 'D:/other' }],
+        },
+      },
+    });
+    const hit = await runHook({
+      hook_event_name: 'SessionStart',
+      session_id: 's-ctx',
+      cwd: projectDir,
+    });
+    const payload = JSON.parse(hit.stdout) as {
+      hookSpecificOutput: { additionalContext: string };
+    };
+    expect(payload.hookSpecificOutput.additionalContext).toContain('rev=3');
+    expect(payload.hookSpecificOutput.additionalContext).toContain('main (D:/main)');
+    expect(payload.hookSpecificOutput.additionalContext).toContain('other (D:/other)');
+    expect(payload.hookSpecificOutput.additionalContext).toContain('不是权限范围');
+    const miss = await runHook({
+      hook_event_name: 'SessionStart',
+      session_id: 's-other',
+      cwd: projectDir,
+    });
+    expect(miss.stdout).toBe('');
+  });
+
   it('outbox 顺延注入被消费并删行；pendingTitle 经 hookSpecificOutput 下发', async () => {
     writeMirror({
       version: 1,

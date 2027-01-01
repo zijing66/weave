@@ -168,6 +168,32 @@ describe('MessagingSurface 契约', () => {
     expect(spec.recognize('看这个\n@src/a.ts')).toHaveLength(1);
   });
 
+  it('claude：absolute 文法与识别往返（POSIX/Windows/UNC/空格/目录/行区间）', () => {
+    const spec = CLAUDE_MESSAGING.pathRefs!;
+    expect(spec.absolute).toBe(true);
+    for (const input of [
+      { path: '/tmp/a.ts', kind: 'file' as const },
+      { path: 'C:\\repo\\src\\a.ts', kind: 'file' as const },
+      { path: '/tmp/my file.md', kind: 'file' as const, lines: { start: 3, end: 5 } },
+      { path: '/tmp/my dir', kind: 'dir' as const },
+      { path: 'C:\\Program Files\\dir', kind: 'dir' as const },
+      { path: '\\\\server\\share\\a.ts', kind: 'file' as const },
+    ]) {
+      const expr = spec.expression({ ...input, base: 'absolute' });
+      const hits = spec.recognize(`看 ${expr} 一下`, { base: 'absolute' });
+      expect(hits).toHaveLength(1);
+      expect(hits[0]).toMatchObject({ path: input.path, kind: input.kind, base: 'absolute' });
+      expect(hits[0]!.lines).toEqual(input.lines);
+      expect(expr).toBe(spec.expression({ ...input, base: 'absolute' }));
+    }
+    expect(spec.expression({ path: 'C:\\Program Files\\a.ts', kind: 'file', base: 'absolute' })).toBe(
+      '@"C:\\Program Files\\a.ts"',
+    );
+    expect(spec.expression({ path: '/tmp/a.ts', kind: 'file', base: 'absolute' })).toBe('@/tmp/a.ts');
+    expect(spec.recognize('@src/a.ts', { base: 'absolute' })).toEqual([]);
+    expect(spec.recognize('@/etc/passwd', { base: 'project' })).toEqual([]);
+  });
+
   it('codex：无通道 null/空 + reasons 齐全（可渲染「为什么置灰」）；pathRefs = 裸相对路径文法', () => {
     expect(CODEX_MESSAGING.harness).toBe('codex');
     expect(CODEX_MESSAGING.discovery).toBe(false);

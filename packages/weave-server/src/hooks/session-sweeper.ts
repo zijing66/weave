@@ -181,6 +181,7 @@ export class SessionSweeper {
     this.deps.transcriptStore?.pruneOrphans?.(new Set(this.deps.sessions.allSessionIds()));
     this.deps.transcriptStore?.pruneExpired?.();
     this.deps.artifacts?.pruneExpired?.();
+    this.deps.sessionContexts?.sweep?.(now);
     // 同一份会话行与存活图传给两个补射引擎，不再各自重查一遍
     const snapshot = liveness
       ? {

@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { ChevronLeft, X } from 'lucide-react';
 import { useT } from '@/i18n/I18nProvider';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -20,6 +20,10 @@ export function FilePickerHeader({
   onGoUp,
   onClose,
   searchRef,
+  projectSwitcher,
+  onBack,
+  backDisabled,
+  hideSearch = false,
 }: {
   isDesktop: boolean;
   screen: 'list' | 'preview';
@@ -31,6 +35,10 @@ export function FilePickerHeader({
   onGoUp: () => void;
   onClose: () => void;
   searchRef: RefObject<HTMLInputElement | null>;
+  projectSwitcher?: ReactNode;
+  onBack?: () => void;
+  backDisabled?: boolean;
+  hideSearch?: boolean;
 }) {
   const t = useT();
   const crumb = dir ? dir.split('/') : [];
@@ -42,37 +50,43 @@ export function FilePickerHeader({
           <button
             type="button"
             aria-label={t('tasks.fileUp')}
-            disabled={crumb.length === 0}
-            onClick={onGoUp}
+            disabled={backDisabled ?? crumb.length === 0}
+            onClick={onBack ?? onGoUp}
             className="rounded p-1 text-neutral-400 transition-colors hover:text-neutral-100 disabled:opacity-30"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
         </Tooltip>
       )}
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        {/* 完整绝对路径：超宽跑马灯来回滚（MarqueeText 放得下就静止） */}
-        <MarqueeText
-          text={joinAbsPath(rootPath, dir, false) || rootLabel}
-          className="font-mono text-11 text-neutral-400"
-        />
-        {/* 复制绝对路径：含空格按 OS 惯例包引号（同右键菜单口径） */}
-        <CopyPathButton
-          text={joinAbsPath(rootPath, dir)}
-          feedbackKey="copy-header"
-          className="flex shrink-0 items-center gap-1 rounded p-0.5 text-neutral-500 hover:text-neutral-200"
-          iconClassName="h-3 w-3"
-        />
-      </div>
-      <FieldHint>{t('tasks.fileVisibilityHint')}</FieldHint>
-      <PickerSearchInput
-        inputRef={searchRef}
-        value={query}
-        onChange={onQueryChange}
-        placeholder={t('tasks.fileSearchPlaceholder')}
-        className="w-56 shrink-0 max-lg:w-40"
-        clearLabel={t('tasks.fileClearSearch')}
-      />
+      {projectSwitcher}
+      {!hideSearch && (
+        <>
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {/* 完整绝对路径：超宽跑马灯来回滚（MarqueeText 放得下就静止） */}
+            <MarqueeText
+              text={joinAbsPath(rootPath, dir, false) || rootLabel}
+              className="font-mono text-11 text-neutral-400"
+            />
+            {/* 复制绝对路径：含空格按 OS 惯例包引号（同右键菜单口径） */}
+            <CopyPathButton
+              text={joinAbsPath(rootPath, dir)}
+              feedbackKey="copy-header"
+              className="flex shrink-0 items-center gap-1 rounded p-0.5 text-neutral-500 hover:text-neutral-200"
+              iconClassName="h-3 w-3"
+            />
+          </div>
+          <FieldHint>{t('tasks.fileVisibilityHint')}</FieldHint>
+          <PickerSearchInput
+            inputRef={searchRef}
+            value={query}
+            onChange={onQueryChange}
+            placeholder={t('tasks.fileSearchPlaceholder')}
+            className="w-56 shrink-0 max-lg:w-40"
+            clearLabel={t('tasks.fileClearSearch')}
+          />
+        </>
+      )}
+      {hideSearch && <div className="min-w-0 flex-1 truncate text-11 text-neutral-300">{rootLabel}</div>}
       <Tooltip label={t('tasks.messagesClose')} side="top">
         <button
           type="button"

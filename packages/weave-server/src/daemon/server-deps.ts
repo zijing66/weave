@@ -204,6 +204,7 @@ export interface WeaveServerDeps {
   orchestrationEngine?: Pick<OrchestrationEngine, 'start' | 'cancel'>;
   /** 条件边判断链（决策模型优先 + fork 回落）；/decision/status 与 /decision/judge 依赖它。 */
   conditionJudge?: import('../hooks/decision-kernel.js').ConditionJudge;
+  decisionModel?: import('../hooks/decision-kernel.js').DecisionModelTier;
   /** 会话扩展点绑定存储；/extensions/bindings 与删会话/归档级联依赖它。 */
   extensionBindings?: import('../repositories/extension-bindings.js').ExtensionBindingRepository;
   /** 联邦 peer 注册表（E3）；/federation/* 依赖它，缺省 503。 */
@@ -290,5 +291,7 @@ export interface WeaveServerDeps {
    *  会话归属闸与投递器 send() 共用同一工厂——生产由 start/dev-entry 装配
    *  （活实例即会话，projectId/harness 从实例账取）；缺省 = 无占位会话。 */
   unboundInstanceOf?: (sessionId: string) => { projectId: number; harness: Harness } | null;
+  /** 每会话跨项目元信息（超级代理宿主会话）；缺省 = 相关接口 503。 */
+  sessionContexts?: import('./session-context.js').SessionProjectContextService;
 }
 

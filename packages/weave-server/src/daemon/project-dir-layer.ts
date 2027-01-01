@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { PathRefKind } from '@weavecode/harness';
 import type { FileIndex } from './project-index-types.js';
 import { nestedHeadOf } from './project-git-meta.js';
+import { resolveRealProjectPath } from './project-path.js';
 
 /** 自然序（`file-2` 在 `file-10` 前）。**共用一个 `Intl.Collator`**：`localeCompare`
  *  每次都现造排序器，30 万条排一遍要六百毫秒，这个只要二十六毫秒。 */
@@ -104,8 +105,15 @@ async function ignoreMarksOf(
  * 不再为冷项目背整棵全树构建。目录名后缀照索引口径不带斜杠（kind 已区分）。
  */
 export async function listDirLayer(root: string, dir: string): Promise<DirLayerEntry[]> {
-  const clean = dir.replace(/^\/+|\/+$/g, '');
-  const abs = clean ? path.join(root, clean) : root;
+  let located: Awaited<ReturnType<typeof resolveRealProjectPath>>;
+  try {
+    located = await resolveRealProjectPath(root, dir);
+    if (!(await stat(located.real)).isDirectory()) return [];
+  } catch {
+    return [];
+  }
+  const clean = located.rel;
+  const abs = located.real;
   let kids: import('node:fs').Dirent[];
   try {
     kids = await readdir(abs, { withFileTypes: true });
@@ -165,7 +173,13 @@ export async function attachIgnoreMarks(
   entries: DirLayerEntry[],
 ): Promise<void> {
   if (entries.length === 0) return;
-  const clean = dir.replace(/^\/+|\/+$/g, '');
+  let located: Awaited<ReturnType<typeof resolveRealProjectPath>>;
+  try {
+    located = await resolveRealProjectPath(root, dir);
+  } catch {
+    return;
+  }
+  const clean = located.rel;
   // 从当前目录向上找最近 `.git`（目录 = 普通仓，文件 = worktree/子模块同判），
   // 不越过项目根——根外不是 weave 的浏览范围
   let repoRoot: string | null = null;

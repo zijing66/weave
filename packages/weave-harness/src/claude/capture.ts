@@ -415,6 +415,21 @@ async function main() {
     }
   }
 
+  // 2c. Per-session cross-project context (superagent host sessions only):
+  // injected on every injectable event so a precreated first turn carries it.
+  if (sessionId && mirror && mirror.sessionContexts) {
+    var ctx = mirror.sessionContexts[sessionId];
+    if (ctx && typeof ctx.revision === 'number') {
+      var ctxPrimary = ctx.primary && ctx.primary.name
+        ? ctx.primary.name + ' (' + ctx.primary.root + ')'
+        : '未指定';
+      var ctxProjects = Array.isArray(ctx.projects) && ctx.projects.length
+        ? ctx.projects.map(function (p) { return p.name + ' (' + p.root + ')'; }).join(', ')
+        : '无';
+      parts.push('[weave 会话元信息 rev=' + ctx.revision + '] 主仓: ' + ctxPrimary + '; 关联项目: ' + ctxProjects + '；仅作工作上下文参考，不是权限范围');
+    }
+  }
+
   // 3. Deferred injections produced after this session's previous event.
   parts = parts.concat(consumeOutbox(hooksDir(), token, sessionId));
 
@@ -662,6 +677,7 @@ export async function stripProjectCapture(projectPath: string): Promise<void> {
 
 export const CLAUDE_CAPTURE: CaptureSurface = {
   harness: 'claude' as Harness,
+  supportsProjectCapture: true,
   readUserCapture: (deps) => readUserCapture(deps),
   installUserCapture: (deps) => installUserCapture(deps),
   uninstallUserCapture: (deps) => uninstallUserCapture(deps),

@@ -92,6 +92,7 @@ export function SessionList({
   archivedCount,
   onLoadArchived,
   webMode = false,
+  superagent = false,
 }: {
   sessions: SessionRow[];
   statuses: Map<string, SessionStatus>;
@@ -148,6 +149,7 @@ export function SessionList({
   /** 终端预设 = Web 终端：按钮语义换成「进右栏 Web 终端」——有活实例就恒可点
    *  （再点是回到终端视图，不是再 spawn 一个），没实例置灰并说明。 */
   webMode?: boolean;
+  superagent?: boolean;
 }) {
   const t = useT();
   const { show } = useToast();
@@ -407,6 +409,7 @@ export function SessionList({
       lastSeenText={lastSeenLabel(t, s.lastSeenAt, now)}
       remainingText={s.autoDeleteAt ? remainingLabel(t, remainingMsOf(s, now)) : null}
       webMode={webMode}
+      superagent={superagent}
       modelCatalog={modelCatalog}
       inputRef={inputRef}
       shareMenuOpen={shareMenuId === s.sessionId}

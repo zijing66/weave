@@ -84,6 +84,8 @@ export interface MessagingCapability {
   pathRefs: boolean;
   /** 该文法认不认行区间（false = 选择器只给整文件引用）。 */
   pathRefLines: boolean;
+  /** 该文法认不认绝对路径引用（false = 跨项目/绝对路径入口置灰）。 */
+  pathRefAbsolute: boolean;
   /** 该文法能引用什么（无 `dir` = 目录行不摆「引用此文件夹」）。 */
   pathRefKinds: ('file' | 'dir')[];
   /** 旁路会话（侧问）通道（false = 该 harness 没有这种机制，入口不渲染）。 */

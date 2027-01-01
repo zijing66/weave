@@ -686,6 +686,70 @@ CREATE TABLE IF NOT EXISTS session_artifact_state (
   extensions_hash TEXT NOT NULL DEFAULT '',
   updated_at      TEXT NOT NULL
 );
+
+-- 每会话跨项目元信息（超级代理宿主会话）：主仓只在创建时选定，关联项目由 agent 经 MCP 维护。
+-- state 为生命周期态（precreated/bound/active/deleting/delete_pending/deleted），读取接口的
+-- unconfigured/empty/configured/unsupported_version 由行存在性、内容与 schema_version 派生。
+CREATE TABLE IF NOT EXISTS session_project_context (
+  session_id        TEXT PRIMARY KEY,
+  host_project_id   INTEGER NOT NULL,
+  harness           TEXT NOT NULL,
+  state             TEXT NOT NULL,
+  schema_version    INTEGER NOT NULL DEFAULT 1,
+  revision          INTEGER NOT NULL DEFAULT 1,
+  primary_project_id INTEGER,
+  project_ids_json  TEXT NOT NULL DEFAULT '[]',
+  updated_at        TEXT NOT NULL,
+  effective_at      TEXT,
+  mirror_error      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_session_project_context_host
+  ON session_project_context(host_project_id, state);
+
+-- 创建 operation：同一 operationId 幂等重放，不二次 spawn。
+CREATE TABLE IF NOT EXISTS session_project_operation (
+  operation_id  TEXT PRIMARY KEY,
+  project_id    INTEGER NOT NULL,
+  harness       TEXT NOT NULL,
+  request_hash  TEXT NOT NULL,
+  state         TEXT NOT NULL,
+  instance_id   TEXT,
+  session_id    TEXT,
+  error         TEXT,
+  result_json   TEXT,
+  created_at    TEXT NOT NULL,
+  updated_at    TEXT NOT NULL,
+  expires_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_session_project_operation_state
+  ON session_project_operation(state, expires_at);
+
+-- 未建档实例/operation 的待认领上下文：只按 instance_id 唯一认领。
+CREATE TABLE IF NOT EXISTS session_project_pending (
+  instance_id          TEXT PRIMARY KEY,
+  operation_id         TEXT NOT NULL,
+  project_id           INTEGER NOT NULL,
+  harness              TEXT NOT NULL,
+  expected_session_id  TEXT,
+  context_json         TEXT NOT NULL,
+  state                TEXT NOT NULL,
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL,
+  expires_at           TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_session_project_pending_op
+  ON session_project_pending(operation_id);
+
+-- 上下文文件删除失败的重试墓碑。
+CREATE TABLE IF NOT EXISTS session_project_tombstone (
+  session_id      TEXT PRIMARY KEY,
+  host_project_id INTEGER NOT NULL,
+  delete_pending  INTEGER NOT NULL DEFAULT 1,
+  attempts        INTEGER NOT NULL DEFAULT 0,
+  last_error      TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
 `;
 
 /** schema 版本（写进 PRAGMA user_version）：结构有变就递增，迁移前据此备份。 */

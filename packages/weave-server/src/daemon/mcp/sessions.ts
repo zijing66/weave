@@ -1,5 +1,5 @@
 import type { McpHttpContext, McpToolRequest } from './registry.js';
-import { api } from './api.js';
+import { api, ApiHttpError } from './api.js';
 import { SESSIONS_TOOLS } from './session-tools.js';
 
 export { SESSIONS_TOOLS };
@@ -148,6 +148,20 @@ export function toolRequest(name: string, args: Args): McpToolRequest {
       return { method: 'GET', path: `/sessions/${idOf(args)}/plan` };
     case 'list_commands':
       return { method: 'GET', path: `/sessions/${idOf(args)}/commands` };
+    case 'get_session_project_context':
+      return { method: 'GET', path: `/sessions/${idOf(args)}/project-context` };
+    case 'save_session_project_context':
+      return {
+        method: 'PUT',
+        path: `/sessions/${idOf(args)}/project-context`,
+        body: { revision: args.revision, projectIds: args.projectIds },
+      };
+    case 'consider_session_project_context':
+      return {
+        method: 'POST',
+        path: `/sessions/${idOf(args)}/project-context/consider`,
+        body: { candidateProjectIds: args.candidateProjectIds },
+      };
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -208,6 +222,24 @@ export async function callTool(ctx: McpHttpContext, name: string, args: Args): P
     return { ok: true, awaitingUser: true };
   }
   const req = toolRequest(name, args);
-  const data = await api(ctx, req.method, req.path, req.body);
-  return postProcess(name, data, args);
+  try {
+    const data = await api(ctx, req.method, req.path, req.body);
+    return postProcess(name, data, args);
+  } catch (err) {
+    if (
+      err instanceof ApiHttpError &&
+      name === 'save_session_project_context' &&
+      err.status === 409 &&
+      err.body &&
+      typeof err.body === 'object' &&
+      (err.body as { error?: unknown }).error === 'revision_conflict'
+    ) {
+      return {
+        ok: false,
+        error: 'revision_conflict',
+        currentRevision: (err.body as { currentRevision?: unknown }).currentRevision,
+      };
+    }
+    throw err;
+  }
 }

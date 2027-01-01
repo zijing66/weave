@@ -89,11 +89,59 @@ export const CODEX_ATTACH: AttachSpec = {
  * 另一头的前提（决定回执比对能不能工作）：这段文本会**原样**出现在
  * UserPromptSubmit 的 hook 载荷里（`prompt` = Text 项拼接，宿主不改写）。
  */
+function isAbsoluteCodexPath(p: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(p);
+}
+
+function recognizeCodexAbsolute(text: string): RecognizedRef[] {
+  const out: RecognizedRef[] = [];
+  for (const m of text.matchAll(/(?:^|\s)"([^"\r\n]+)"(?=\s|$)/g)) {
+    const token = m[1]!;
+    const start = m.index! + (m[0]!.startsWith(' ') ? 1 : 0);
+    const end = start + token.length + 2;
+    const dir = token.endsWith('/');
+    const p = dir ? token.slice(0, -1) : token;
+    if (!isAbsoluteCodexPath(p)) continue;
+    out.push({
+      start,
+      end,
+      ref: text.slice(start, end),
+      path: p,
+      kind: dir ? 'dir' : 'file',
+      base: 'absolute',
+    });
+  }
+  for (const m of text.matchAll(/(?:^|\s)([^\s"]+)(?=\s|$)/g)) {
+    const token = m[1]!;
+    const start = m.index! + (m[0]!.startsWith(' ') ? 1 : 0);
+    const end = start + token.length;
+    if (out.some((r) => start >= r.start && end <= r.end)) continue;
+    const dir = token.endsWith('/');
+    const p = dir ? token.slice(0, -1) : token;
+    if (!p || !isAbsoluteCodexPath(p) || p.includes('"')) continue;
+    out.push({
+      start,
+      end,
+      ref: text.slice(start, end),
+      path: p,
+      kind: dir ? 'dir' : 'file',
+      base: 'absolute',
+    });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 const CODEX_PATH_REF: PathRefSpec = {
   kinds: ['file', 'dir'],
   lines: false,
-  expression: ({ path, kind }) => (kind === 'dir' ? `${path}/` : path),
-  recognize: (text) => {
+  absolute: true,
+  expression: ({ path, kind, base }) => {
+    const clean = base === 'absolute' && kind === 'dir' ? path.replace(/[\\/]+$/, '') : path;
+    const withSlash = kind === 'dir' ? `${clean}/` : clean;
+    return /\s/.test(withSlash) ? `"${withSlash}"` : withSlash;
+  },
+  recognize: (text, opts) => {
+    if (opts?.base === 'absolute') return recognizeCodexAbsolute(text);
     const out: RecognizedRef[] = [];
     // 双引号形式先行：`"my file.md"` 整段引号内都是路径——宿主只对**含空格**的
     // 路径加引号（`insert_selected_path`），故引号内必须有空白才算引用形状，
@@ -104,7 +152,15 @@ const CODEX_PATH_REF: PathRefSpec = {
       const start = m.index! + (m[0]!.startsWith(' ') ? 1 : 0);
       const end = start + token.length + 2;
       if (token.startsWith('/') || token.includes(':')) continue;
-      out.push({ start, end, ref: text.slice(start, end), path: token, kind: 'file' });
+      const dir = token.endsWith('/');
+      const p = dir ? token.slice(0, -1) : token;
+      out.push({
+        start,
+        end,
+        ref: text.slice(start, end),
+        path: p,
+        kind: dir ? 'dir' : 'file',
+      });
     }
     // 裸形式：一段不含空白/引号、**长得像路径**的词（含 `/` 或 `.`——补全插的
     // 相对路径至少带目录段或扩展名，普通单词不进候选）。目录带尾斜杠；没有

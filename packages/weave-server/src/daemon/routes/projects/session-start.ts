@@ -13,6 +13,7 @@ import { PENDING_WT_PREFIX, createSessionWorktree, upsertWorktreeEntry } from '.
 import { scheduleHideWindow } from './storage.js';
 import { callerAuthType } from '../../caller-scope.js';
 import { resolveTaskProject } from '../../task-project.js';
+import { sessionContextReadState, terminalLocatorKeyOf } from '../../session-context.js';
 
 /**
  * 按任务重命名（new-session 可选 title）：spawn 时 sessionId 未定（宿主自己生成）
@@ -86,9 +87,20 @@ export async function startSessionInProject(
     taskPath?: string;
     /** headless（B4）：Runtime Host 持 PTY 不开外部终端窗（Agent Runtime 域）。 */
     executionMode?: 'headless';
+    /** 超级代理宿主会话的跨项目元信息（主仓可空；关联项目由 agent 后写）。 */
+    projectContext?: { primaryProjectId?: number | null };
+    /** 创建 operation id（幂等重放由调用方处理）。 */
+    operationId?: string;
   },
 ): Promise<
-  | { ok: true; command: string; cwd: string; worktree?: string; instanceId?: string }
+  | {
+      ok: true;
+      command: string;
+      cwd: string;
+      worktree?: string;
+      instanceId?: string;
+      sessionId?: string;
+    }
   | { ok: false; status: number; error: string }
 > {
   if (project.superagent && opts.viaMcp === true) {
@@ -170,6 +182,16 @@ export async function startSessionInProject(
       if (spec.precreate && spec.openArgs) {
         preId = await spec.precreate(cwd).catch(() => null);
       }
+      const contextSvc = opts.projectContext && deps.sessionContexts ? deps.sessionContexts : null;
+      if (preId && contextSvc) {
+        contextSvc.create({
+          sessionId: preId,
+          hostProjectId: project.id,
+          harness: picked!.id,
+          primaryProjectId: opts.projectContext?.primaryProjectId ?? null,
+          state: 'precreated',
+        });
+      }
       const spawned = await spawnHeadlessInstance(
         deps,
         { projectId: project.id, harness: picked!.id },
@@ -186,7 +208,48 @@ export async function startSessionInProject(
           resolvedCommand: spec.resolveBin?.() ?? undefined,
         },
       );
-      if (!spawned.ok) return spawned;
+      if (!spawned.ok) {
+        if (preId && contextSvc) contextSvc.deleteSessionContext(preId);
+        if (opts.operationId) deps.sessionContexts?.updateOperation(opts.operationId, { state: 'failed', error: spawned.error });
+        return spawned;
+      }
+      if (contextSvc) {
+        if (preId) {
+          contextSvc.bind(preId, picked!.id);
+          if (opts.operationId) {
+            contextSvc.updateOperation(opts.operationId, {
+              state: 'bound',
+              sessionId: preId,
+              instanceId: spawned.instanceId,
+            });
+            contextSvc.createPending({
+              instanceId: spawned.instanceId,
+              operationId: opts.operationId,
+              projectId: project.id,
+              harness: picked!.id,
+              expectedSessionId: preId,
+              context: opts.projectContext ?? {},
+            });
+            contextSvc.claimPending(spawned.instanceId, preId);
+          }
+        } else if (opts.operationId) {
+          contextSvc.createPending({
+            instanceId: spawned.instanceId,
+            operationId: opts.operationId,
+            projectId: project.id,
+            harness: picked!.id,
+            expectedSessionId: null,
+            context: opts.projectContext ?? {},
+          });
+        }
+      }
+      if (opts.operationId) {
+        deps.sessionContexts?.updateOperation(opts.operationId, {
+          state: 'spawned',
+          instanceId: spawned.instanceId,
+          ...(preId ? { sessionId: preId } : {}),
+        });
+      }
       // headless 的 title 认领：按 spawn 回执的 instanceId 反查（hook 旁路 env 带
       // WEAVE_INSTANCE_ID），origin 恒 null（无外部终端回执）。预建成功时 sessionId
       // 已知——等会话行落库（rollout session_meta / 首个 hook 事件）后直接挂 pending。
@@ -202,6 +265,7 @@ export async function startSessionInProject(
         command: spawnedArgv.join(' '),
         cwd,
         instanceId: spawned.instanceId,
+        ...(preId ? { sessionId: preId } : {}),
       };
     }
     // 定点落子（可选 target = list_terminals 的 targetId）：能力归后端——enumerable
@@ -221,6 +285,20 @@ export async function startSessionInProject(
         projectId: project.id,
         env: origin.env,
       });
+    }
+    if (opts.projectContext && deps.sessionContexts) {
+      const terminalKey = terminalLocatorKeyOf(origin?.env);
+      if (opts.operationId) {
+        deps.sessionContexts.createPending({
+          instanceId: terminalKey ?? `op:${opts.operationId}`,
+          operationId: opts.operationId,
+          projectId: project.id,
+          harness: picked!.id,
+          expectedSessionId: null,
+          context: opts.projectContext,
+        });
+        deps.sessionContexts.updateOperation(opts.operationId, { state: 'spawned' });
+      }
     }
     // 引导注入（懒建档宿主的会话行加速）：spec 声明了 bootstrapText 才注入，
     // 文本 = `/rename <项目名>` 这类零模型命令，会话行即刻进列表。
@@ -269,9 +347,22 @@ export async function handleProjectNewSessionRoute(
     });
     return true;
   }
-  let body: { harness?: unknown; worktree?: unknown; target?: unknown; title?: unknown; taskPath?: unknown; __viaMcp?: unknown; executionMode?: unknown };
+  let body: {
+    harness?: unknown;
+    worktree?: unknown;
+    target?: unknown;
+    title?: unknown;
+    taskPath?: unknown;
+    __viaMcp?: unknown;
+    executionMode?: unknown;
+    projectContext?: unknown;
+    operationId?: unknown;
+  };
   try {
-    body = JSON.parse((await readBody(req)) || '{}') as { harness?: unknown; executionMode?: unknown };
+    body = JSON.parse((await readBody(req)) || '{}') as {
+      harness?: unknown;
+      executionMode?: unknown;
+    };
   } catch {
     sendJson(res, 400, { error: 'Invalid JSON body' });
     return true;
@@ -296,12 +387,120 @@ export async function handleProjectNewSessionRoute(
     sendJson(res, 400, { error: 'Invalid "target" (non-empty string)' });
     return true;
   }
+  if (
+    body.operationId !== undefined &&
+    (typeof body.operationId !== 'string' || !body.operationId.trim() || body.operationId.length > 128)
+  ) {
+    sendJson(res, 400, { error: 'Invalid "operationId" (non-empty string)' });
+    return true;
+  }
   // 起哪个 harness = 项目 init 选择结果里的；请求体指定则用它。未接入的不许起
   // （不替用户跨配置起会话）；能起 = resume 槽有裸 bin 且宿主版本够
   // （canStartSession，版本闸见 project-harnesses），都不行 → 501。
   if (body.harness !== undefined && !isHarness(body.harness)) {
     sendJson(res, 400, { error: 'Invalid "harness"' });
     return true;
+  }
+  let projectContext: { primaryProjectId: number | null } | undefined;
+  if (body.projectContext !== undefined) {
+    if (
+      !body.projectContext ||
+      typeof body.projectContext !== 'object' ||
+      Array.isArray(body.projectContext)
+    ) {
+      sendJson(res, 400, { error: 'Invalid "projectContext" (object expected)' });
+      return true;
+    }
+    const pc = body.projectContext as Record<string, unknown>;
+    if (Object.keys(pc).some((k) => k !== 'primaryProjectId')) {
+      sendJson(res, 400, { error: 'Invalid "projectContext" field' });
+      return true;
+    }
+    if (project.superagent !== true) {
+      sendJson(res, 409, { error: 'project_context_unsupported' });
+      return true;
+    }
+    if (pc.primaryProjectId !== undefined && pc.primaryProjectId !== null) {
+      if (
+        typeof pc.primaryProjectId !== 'number' ||
+        !Number.isInteger(pc.primaryProjectId) ||
+        pc.primaryProjectId <= 0
+      ) {
+        sendJson(res, 400, { error: 'Invalid "projectContext.primaryProjectId"' });
+        return true;
+      }
+      const primary = deps.projects.getById(pc.primaryProjectId);
+      if (!primary) {
+        sendJson(res, 404, { error: 'Project not found' });
+        return true;
+      }
+      if (primary.archivedAt) {
+        sendJson(res, 409, { error: 'project_archived' });
+        return true;
+      }
+      if (primary.superagent) {
+        sendJson(res, 409, { error: 'project_unavailable' });
+        return true;
+      }
+      projectContext = { primaryProjectId: primary.id };
+    } else {
+      projectContext = { primaryProjectId: null };
+    }
+  }
+  if (
+    body.worktree === true &&
+    (project.superagent === true || body.projectContext !== undefined)
+  ) {
+    sendJson(res, 409, { error: 'project_context_worktree_unsupported' });
+    return true;
+  }
+  const ctx = project.superagent === true ? (projectContext ?? { primaryProjectId: null }) : undefined;
+  const contextSvc = ctx && deps.sessionContexts ? deps.sessionContexts : null;
+  let operationId: string | undefined;
+  if (contextSvc) {
+    operationId =
+      typeof body.operationId === 'string' ? body.operationId : crypto.randomUUID();
+    const requestHash = crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          projectId: project.id,
+          harness: body.harness ?? null,
+          worktree: body.worktree === true,
+          target: body.target ?? null,
+          title: body.title ?? null,
+          taskPath: body.taskPath ?? null,
+          viaMcp: body.__viaMcp === true,
+          executionMode: body.executionMode ?? null,
+          projectContext: ctx,
+        }),
+      )
+      .digest('hex');
+    const op = contextSvc.createOperation({
+      operationId,
+      projectId: project.id,
+      harness: typeof body.harness === 'string' ? body.harness : '',
+      requestHash,
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    if (op.conflict) {
+      sendJson(res, 409, { error: 'operation_conflict' });
+      return true;
+    }
+    if (!op.created) {
+      const row = op.row;
+      if (row.result && row.state !== 'failed' && row.state !== 'expired' && row.state !== 'cancelled') {
+        sendJson(res, 200, row.result);
+        return true;
+      }
+      if (row.state === 'failed' || row.state === 'expired' || row.state === 'cancelled') {
+        sendJson(res, 409, { error: row.error ?? 'Creation failed', operationId });
+        return true;
+      }
+      sendJson(res, 409, { error: 'Operation in progress', operationId });
+      return true;
+    }
+    contextSvc.updateOperation(operationId, { state: 'prepared' });
   }
   const result = await startSessionInProject(deps, project, {
     harness: body.harness as Harness | undefined,
@@ -311,9 +510,40 @@ export async function handleProjectNewSessionRoute(
     taskPath: typeof body.taskPath === 'string' ? body.taskPath : undefined,
     viaMcp: body.__viaMcp === true,
     executionMode: body.executionMode === 'headless' ? 'headless' : undefined,
+    ...(ctx ? { projectContext: ctx } : {}),
+    ...(operationId ? { operationId } : {}),
   });
   if (!result.ok) {
+    if (contextSvc && operationId) {
+      contextSvc.updateOperation(operationId, { state: 'failed', error: result.error });
+    }
     sendJson(res, result.status, { error: result.error });
+    return true;
+  }
+  if (contextSvc && operationId) {
+    const sessionId = result.sessionId ?? null;
+    const row = sessionId ? contextSvc.get(sessionId) : null;
+    const contextResponse = row
+      ? {
+          state: sessionContextReadState(row),
+          revision: row.revision,
+          effectiveAt: row.effectiveAt,
+          operationId,
+        }
+      : {
+          state: ctx?.primaryProjectId != null ? 'configured' : 'empty',
+          revision: 1,
+          effectiveAt: null,
+          operationId,
+        };
+    const response = { ...result, projectContext: contextResponse };
+    contextSvc.updateOperation(operationId, {
+      state: sessionId ? 'active' : 'spawned',
+      sessionId,
+      instanceId: result.instanceId ?? null,
+      result: response,
+    });
+    sendJson(res, 200, response);
     return true;
   }
   sendJson(res, 200, result);

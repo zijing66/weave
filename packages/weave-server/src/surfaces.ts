@@ -144,6 +144,11 @@ export function captureSurfaces(): Array<{ harness: Harness; surface: CaptureSur
     .map((d) => ({ harness: d.id, surface: d.capture! }));
 }
 
+/** 按 harness 取 capture 面；null = 未注册或无 capture 槽。 */
+export function captureSurfaceFor(harness: Harness): CaptureSurface | null {
+  return registry.get(harness)?.capture ?? null;
+}
+
 /**
  * 按 harness 取阻塞式交互面（AskUserQuestion/计划/权限确认）；null = 该
  * harness 无此机制（不跟踪、不作答）——codex 无此类交互，缺席即静默。

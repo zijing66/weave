@@ -5,13 +5,16 @@ import { useT } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
 import { ignoredRowClass } from '@/components/file-browser/entry-display';
 import { FileEntryRowContent } from '@/components/file-browser/FileEntryRowContent';
+import { pickKey } from './selection';
 
 export interface FilePickerListProps {
   entries: ProjectFileEntry[];
   loading: boolean;
   error: string | null;
   selected: number;
-  picked: readonly ProjectFileEntry[];
+  picked: readonly { path: string; projectId?: number; rootId?: string }[];
+  projectId: number;
+  rootId: string;
   searching: boolean;
   dir: string;
   dirSupported: boolean;
@@ -30,6 +33,8 @@ export function FilePickerList({
   error,
   selected,
   picked,
+  projectId,
+  rootId,
   searching,
   dir,
   dirSupported,
@@ -55,7 +60,7 @@ export function FilePickerList({
         </li>
       )}
       {entries.map((entry, i) => {
-        const checked = picked.some((p) => p.path === entry.path);
+        const checked = picked.some((p) => pickKey(p) === pickKey({ ...entry, projectId, rootId }));
         const pickable = entry.kind === 'file' || dirSupported;
         return (
           <li key={entry.path}>

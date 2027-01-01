@@ -1,4 +1,3 @@
-import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { WeaveServerDeps } from '../server.js';
@@ -11,7 +10,14 @@ import {
   refreshDir,
 } from '../project-files.js';
 
-import { resolveWithinProject } from '../../install/reader.js';
+import {
+  normalizeProjectRelativePath,
+  openProjectFile,
+  PathSecurityError,
+  resolveRealProjectPath,
+  resolveRealProjectPathSync,
+  statRealProjectPath,
+} from '../project-path.js';
 import { projectInScope } from '../caller-scope.js';
 import { handleFileCopyRoute } from '../system-clipboard.js';
 import { sendFileDownload } from '../file-response.js';
@@ -54,6 +60,18 @@ function clampLimit(raw: string | null): number {
   const n = Number(raw);
   if (!Number.isFinite(n) || n <= 0) return 100;
   return Math.min(200, Math.floor(n));
+}
+
+function parseDirParam(
+  res: ServerResponse,
+  raw: string | null,
+): string | null {
+  try {
+    return normalizeProjectRelativePath(raw ?? '');
+  } catch {
+    sendJson(res, 400, { error: 'Invalid "dir" path' });
+    return null;
+  }
 }
 
 /** 预览的图片类型；非图返回 null（调用方回落文本/二进制分派）。 */
@@ -171,7 +189,20 @@ export async function handleProjectFileRoutes(
     // 打开浏览器那一拍带 `fresh=1`：旧账先出（毫秒级）、指纹变了才后台重建，跟进请求拿新账
     const fresh = url.searchParams.get('fresh') === '1';
     const q = url.searchParams.get('q') ?? '';
-    const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
+    const dir = parseDirParam(res, url.searchParams.get('dir'));
+    if (dir === null) return true;
+    try {
+      await resolveRealProjectPath(project.path, dir);
+    } catch (err) {
+      if (err instanceof PathSecurityError && err.reason === 'escape') {
+        sendJson(res, 403, { error: 'Path escapes the project' });
+        return true;
+      }
+      if (err instanceof PathSecurityError && err.reason === 'invalid') {
+        sendJson(res, 400, { error: 'Invalid "dir" path' });
+        return true;
+      }
+    }
     const limit = clampLimit(url.searchParams.get('limit'));
 
     // 浏览模式（无 q）：**纯文件系统单层枚举**——一次 readdir 列当前目录直接
@@ -187,10 +218,12 @@ export async function handleProjectFileRoutes(
         ? projectFileIndex(project.id, project.path, { fresh: true })
         : Promise.resolve()
       ).catch(() => {});
-      const abs = (rel: string): string => path.join(project.path, rel);
       const enriched = await Promise.all(
         entries.slice(0, limit).map(async (e) => {
-          const ss = e.kind === 'file' ? await stat(abs(e.path)).catch(() => null) : null;
+          const located =
+            e.kind === 'file'
+              ? await statRealProjectPath(project.path, e.path).catch(() => null)
+              : null;
           return {
             path: e.path,
             name: e.path.slice(e.path.lastIndexOf('/') + 1),
@@ -198,7 +231,7 @@ export async function handleProjectFileRoutes(
             ...(e.ignored ? { ignored: e.ignored } : {}),
             ...(e.head ? { head: e.head } : {}),
             ...(e.symlink ? { symlink: true } : {}),
-            ...(ss ? { size: ss.size, mtime: ss.mtime.toISOString() } : {}),
+            ...(located ? { size: located.stat.size, mtime: located.stat.mtime.toISOString() } : {}),
           };
         }),
       );
@@ -244,7 +277,8 @@ export async function handleProjectFileRoutes(
       return true;
     }
     if (!scopeGuard(res, project)) return true;
-    const dir = (url.searchParams.get('dir') ?? '').replace(/^\/+|\/+$/g, '');
+    const dir = parseDirParam(res, url.searchParams.get('dir'));
+    if (dir === null) return true;
     const index = await refreshDir(project.id, project.path, dir);
     sendJson(res, 200, {
       root: project.path,
@@ -274,66 +308,70 @@ export async function handleProjectFileRoutes(
       sendJson(res, 400, { error: 'Missing "path" query parameter' });
       return true;
     }
-    let abs: string;
+    let opened;
     try {
-      abs = resolveWithinProject(project.path, relPath);
-    } catch {
-      sendJson(res, 403, { error: 'Path escapes the project' });
-      return true;
-    }
-    let info;
-    try {
-      info = await stat(abs);
-    } catch {
-      sendJson(res, 404, { error: 'File not found' });
-      return true;
-    }
-    if (!info.isFile()) {
-      sendJson(res, 404, { error: 'Not a file' });
-      return true;
-    }
-    // dl=1 = 拖出/复制的字节面：跳过预览分派（截断/二进制 415），原样整份回 +
-    // Content-Disposition（浏览器 DownloadURL 拖出靠它认文件名）。权限闸同一套。
-    if (url.searchParams.get('dl') === '1') {
-      sendFileDownload(req, res, abs, path.basename(relPath), { maxBytes: DRAG_FILE_MAX_BYTES });
-      return true;
-    }
-    const image = imageTypeOf(relPath);
-    const iframe = iframeTypeOf(relPath);
-    const pdf = pdfTypeOf(relPath);
-    const office = officeTypeOf(relPath);
-    const download = downloadTypeOf(relPath);
-    const limit = pdf || office ? DOCUMENT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
-    if (info.size > limit) {
-      sendJson(res, 413, { error: 'File too large to preview' });
-      return true;
-    }
-    let bytes = await readFile(abs);
-    if (!image && !iframe && !pdf && !office && !download) {
-      // 二进制（NUL 打头那种）不给编辑器：CM 渲出来是一片乱码占位符，不如明说没有预览
-      if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
-        sendJson(res, 415, { error: 'Binary file' });
+      opened = await openProjectFile(project.path, relPath);
+    } catch (err) {
+      if (err instanceof PathSecurityError) {
+        sendJson(res, err.reason === 'not_found' ? 404 : 403, {
+          error: err.reason === 'not_found' ? 'File not found' : 'Path escapes the project',
+        });
         return true;
       }
-      // 文本按上限截断，且切在行边界上——切在半个字符里会让整段变成替换符
-      if (bytes.length > PREVIEW_MAX_TEXT_BYTES) {
-        const cut = bytes.subarray(0, PREVIEW_MAX_TEXT_BYTES);
-        const nl = cut.lastIndexOf(10);
-        bytes = nl > 0 ? cut.subarray(0, nl) : cut;
-        res.setHeader('x-weave-truncated', '1');
+      sendJson(res, 500, { error: 'Unable to read file' });
+      return true;
+    }
+    try {
+      const info = opened.stat;
+      if (!info.isFile()) {
+        sendJson(res, 404, { error: 'Not a file' });
+        return true;
       }
+      // dl=1 = 拖出/复制的字节面：跳过预览分派（截断/二进制 415），原样整份回 +
+      // Content-Disposition（浏览器 DownloadURL 拖出靠它认文件名）。权限闸同一套。
+      if (url.searchParams.get('dl') === '1') {
+        sendFileDownload(req, res, opened.abs, path.basename(relPath), { maxBytes: DRAG_FILE_MAX_BYTES });
+        return true;
+      }
+      const image = imageTypeOf(relPath);
+      const iframe = iframeTypeOf(relPath);
+      const pdf = pdfTypeOf(relPath);
+      const office = officeTypeOf(relPath);
+      const download = downloadTypeOf(relPath);
+      const limit = pdf || office ? DOCUMENT_PREVIEW_MAX_BYTES : PREVIEW_MAX_BYTES;
+      if (info.size > limit) {
+        sendJson(res, 413, { error: 'File too large to preview' });
+        return true;
+      }
+      let bytes = await opened.handle.readFile();
+      if (!image && !iframe && !pdf && !office && !download) {
+        // 二进制（NUL 打头那种）不给编辑器：CM 渲出来是一片乱码占位符，不如明说没有预览
+        if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+          sendJson(res, 415, { error: 'Binary file' });
+          return true;
+        }
+        // 文本按上限截断，且切在行边界上——切在半个字符里会让整段变成替换符
+        if (bytes.length > PREVIEW_MAX_TEXT_BYTES) {
+          const cut = bytes.subarray(0, PREVIEW_MAX_TEXT_BYTES);
+          const nl = cut.lastIndexOf(10);
+          bytes = nl > 0 ? cut.subarray(0, nl) : cut;
+          res.setHeader('x-weave-truncated', '1');
+        }
+      }
+      if (iframe) res.setHeader('content-security-policy', 'sandbox');
+      if (download) {
+        res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURI(path.basename(relPath))}`);
+      }
+      res.writeHead(200, {
+        'content-type': image ?? iframe ?? pdf ?? office ?? download ?? 'text/plain; charset=utf-8',
+        'content-length': String(bytes.length),
+        'cache-control': 'private, max-age=60',
+      });
+      res.end(bytes);
+      return true;
+    } finally {
+      await opened.handle.close().catch(() => {});
     }
-    if (iframe) res.setHeader('content-security-policy', 'sandbox');
-    if (download) {
-      res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURI(path.basename(relPath))}`);
-    }
-    res.writeHead(200, {
-      'content-type': image ?? iframe ?? pdf ?? office ?? download ?? 'text/plain; charset=utf-8',
-      'content-length': String(bytes.length),
-      'cache-control': 'private, max-age=60',
-    });
-    res.end(bytes);
-    return true;
   }
 
   // ---- 复制文件进系统剪贴板：POST { path }。本机访问专属（公共实现见
@@ -349,7 +387,7 @@ export async function handleProjectFileRoutes(
     if (!scopeGuard(res, project)) return true;
     return handleFileCopyRoute(req, res, (relPath) => {
       try {
-        return { abs: resolveWithinProject(project.path, relPath) };
+        return { abs: resolveRealProjectPathSync(project.path, relPath).real };
       } catch {
         return { status: 403, error: 'Path escapes the project' };
       }

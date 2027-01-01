@@ -107,6 +107,8 @@ export type {
   SessionUsageTurn,
   SessionUsage,
   RecognizedRef,
+  SessionContextProjectView,
+  SessionProjectContextView,
   SideQuestionRow,
   ActivityAgentRow,
   ActivityTaskRow,

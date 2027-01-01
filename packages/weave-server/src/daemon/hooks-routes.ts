@@ -5,6 +5,7 @@ import { handleHookAdminRoutes } from './routes/hooks-admin.js';
 import { handleUploadRoutes } from './routes/uploads.js';
 import { handleSessionControlRoutes } from './routes/session-control.js';
 import { handlePathRefRoutes } from './routes/path-refs.js';
+import { handleSessionContextRoutes } from './routes/session-context.js';
 import { handleVisualizationRoutes } from './routes/visualizations.js';
 import { handleWidgetRoutes } from './routes/widgets.js';
 import { handlePetRoutes } from './routes/pets.js';
@@ -40,6 +41,7 @@ export async function handleHooksRoutes(
     pathname === '/system-logs' ||
     pathname === '/sessions' ||
     pathname.startsWith('/sessions/') ||
+    pathname.startsWith('/session-context/') ||
     pathname.startsWith('/session-git/') ||
     pathname.startsWith('/messaging') ||
     pathname === '/decision/status' ||
@@ -91,6 +93,8 @@ export async function handleHooksRoutes(
   if (await handleRuntimeHostRoutes(req, res, deps, pathname)) return true;
 
   if (await handleSystemLogRoutes(req, res, deps, pathname, url)) return true;
+
+  if (await handleSessionContextRoutes(req, res, deps, pathname, url)) return true;
 
   if (await handleSessionRoutes(req, res, deps, pathname, url)) return true;
 

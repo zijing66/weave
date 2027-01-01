@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { Check, ChevronDown, Folder } from 'lucide-react';
 import { api, type ProjectFileEntry } from '@/lib/api';
 import { useUiMode } from '@/lib/ui-mode';
 import { useColumnWidths } from '@/components/FileColumnsBrowser';
@@ -12,7 +13,9 @@ import { previewKindOf } from '@/components/file-browser/preview-kind';
 import { useFileListing } from './file-picker/use-file-listing';
 import { useFileSelection } from './file-picker/use-file-selection';
 import { usePickerKeyboard } from './file-picker/use-picker-keyboard';
-import type { PickItem, PickTarget } from './file-picker/selection';
+import { pickKey, type PickItem, type PickTarget, type PickerProject } from './file-picker/selection';
+import { AnchorPopover } from '@/components/ui/anchor-popover';
+import { useT } from '@/i18n/I18nProvider';
 import { FilePickerHeader } from './file-picker/FilePickerHeader';
 import { FilePickerColumns } from './file-picker/FilePickerColumns';
 import { FilePickerList, type FilePickerListProps } from './file-picker/FilePickerList';
@@ -20,7 +23,7 @@ import { FilePickerPreview } from './file-picker/FilePickerPreview';
 import { FilePickerPickedBar } from './file-picker/FilePickerPickedBar';
 import { FilePickerFooter } from './file-picker/FilePickerFooter';
 
-export type { PickItem, PickTarget } from './file-picker/selection';
+export type { PickItem, PickTarget, PickerProject } from './file-picker/selection';
 export { togglePick, rangePick } from './file-picker/selection';
 
 const isTextFileForPicker = (entry: ProjectFileEntry): boolean => previewKindOf(entry.name) === 'text';
@@ -60,12 +63,19 @@ export function FilePicker({
   linesSupported,
   dirSupported,
   initial,
+  projects,
+  activeProjectId,
   onPick,
   onClose,
 }: {
   sessionId: string;
   /** 所属项目：文件数据面（索引/预览）是项目的，表达式才按会话现算。 */
   projectId: number;
+  /** 跨项目选择器候选（超级代理宿主会话）：给了就走绝对路径引用（POST /path-ref），
+   *  未给 = 普通会话保持原相对引用行为。 */
+  projects?: PickerProject[];
+  /** 默认浏览项目（缺省 = 会话主仓或宿主项目）。 */
+  activeProjectId?: number;
   /** 项目名：面包屑与左栏的根那一格不写 `/`，写它。 */
   rootLabel: string;
   /** harness 认不认行区间（能力矩阵的 `pathRefLines`）。 */
@@ -78,9 +88,38 @@ export function FilePicker({
   onPick: (items: PickItem[]) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const isDesktop = useUiMode().layout === 'desktop';
   /** 三栏拖宽（只桌面）：会话级记忆，重开弹窗还在。 */
   const { leftW, setLeftW, previewW, setPreviewW } = useColumnWidths(SPLIT_KEY);
+  const crossProject = projects !== undefined;
+  const rootId = 'main';
+  const availableProjects = (projects ?? []).filter((p) => p.available);
+  const fallbackProjectId =
+    (initial?.projectId != null ? initial.projectId : undefined) ??
+    activeProjectId ??
+    availableProjects.find((p) => p.projectId === projectId)?.projectId ??
+    availableProjects[0]?.projectId ??
+    projectId;
+  const [browsingProjectId, setBrowsingProjectId] = useState(fallbackProjectId);
+  const activeProject =
+    availableProjects.find((p) => p.projectId === browsingProjectId) ?? null;
+  const browsingId = activeProject?.projectId ?? fallbackProjectId;
+  const effectiveRootLabel = activeProject?.name ?? rootLabel;
+  const [projectAnchor, setProjectAnchor] = useState<HTMLElement | null>(null);
+  const [projectPaneOpen, setProjectPaneOpen] = useState(false);
+  const userPickedProject = useRef(false);
+  useEffect(() => {
+    if (
+      !initial &&
+      !userPickedProject.current &&
+      activeProjectId != null &&
+      activeProjectId !== browsingProjectId &&
+      availableProjects.some((p) => p.projectId === activeProjectId)
+    ) {
+      setBrowsingProjectId(activeProjectId);
+    }
+  }, [activeProjectId, availableProjects, browsingProjectId, initial]);
 
   const [query, setQuery] = useState('');
   const [dir, setDir] = useState(() => {
@@ -116,14 +155,15 @@ export function FilePicker({
     truncated,
     loading,
     error: listingError,
-  } = useFileListing(projectId, dir, query);
+  } = useFileListing(browsingId, rootId, dir, query);
 
   /** Finder 父级列（桌面分栏 + 窄屏左栏，进入子目录后才有内容）。 */
-  const finderCols = useFinderColumns(projectId, dir, true, visited);
+  const finderCols = useFinderColumns(browsingId, dir, true, visited);
 
   const current = entries[selected];
   const { settled, preview, sub } = useFilePreview({
-    projectId,
+    projectId: browsingId,
+    rootId,
     current,
     isTextFile: isTextFileForPicker,
   });
@@ -137,7 +177,7 @@ export function FilePicker({
     removePicked,
     clearPicked,
     onGutterClick,
-  } = useFileSelection(current, initial);
+  } = useFileSelection(current, initial, { projectId: browsingId, rootId });
   const findCtrl = useCodePreviewFind();
 
   const error = listingError ?? pickError;
@@ -147,11 +187,11 @@ export function FilePicker({
   // 编辑既有引用时列表一回来就选中它；同参重复 load 不重置选中、不再自动跳预览屏。
   useEffect(() => {
     if (!listing) return;
-    visited.current.set(`${projectId}:${listing.dir}`, { entries: listing.entries, total: listing.total });
+    visited.current.set(`${browsingId}:${rootId}:${listing.dir}`, { entries: listing.entries, total: listing.total });
     const want = focusPath.current;
     const at = want ? listing.entries.findIndex((e) => e.path === want) : -1;
     focusPath.current = null;
-    const key = `${projectId}:${listing.dir}:${listingQ}`;
+    const key = `${browsingId}:${rootId}:${listing.dir}:${listingQ}`;
     const sameAsLast = lastLoadKeyRef.current === key;
     lastLoadKeyRef.current = key;
     if (!sameAsLast) {
@@ -159,7 +199,7 @@ export function FilePicker({
       if (at >= 0 && listing.entries[at]!.kind === 'file') setScreen('preview');
     }
     setPickError(null);
-  }, [listing, projectId, listingQ]);
+  }, [listing, browsingId, listingQ]);
 
   // 换一条选中：查找条重来（行选区与勾选联动归 useFileSelection）。
   useEffect(() => {
@@ -184,19 +224,47 @@ export function FilePicker({
   };
 
   /** 落定一条：表达式恒由服务端现算（文法归 harness，前端不拼；带行区间时多带
-   *  start/end，不带就是整条路径的形状）。 */
+   *  lines，不带就是整条路径的形状）。跨项目走绝对路径引用。 */
+  const makePick = async (
+    entry: ProjectFileEntry,
+    range: { start: number; end: number } | null,
+  ): Promise<PickItem> => {
+    if (crossProject) {
+      const targetProjectId = 'projectId' in entry && typeof entry.projectId === 'number'
+        ? entry.projectId
+        : browsingId;
+      const entryRootId = 'rootId' in entry && typeof entry.rootId === 'string' ? entry.rootId : rootId;
+      const hit = await api.sessionPathRef(sessionId, {
+        targetProjectId,
+        relativePath: entry.path,
+        kind: entry.kind,
+        ...(range ? { lines: range } : {}),
+        rootId: entryRootId,
+      });
+      return {
+        ref: hit.ref,
+        target: {
+          path: hit.relativePath,
+          kind: entry.kind,
+          ...(range ? { lines: range } : {}),
+          projectId: targetProjectId,
+          rootId: entryRootId,
+        },
+      };
+    }
+    const { ref } = await api.sessionFileRef(sessionId, {
+      path: entry.path,
+      kind: entry.kind,
+      ...(range ? { start: range.start, end: range.end } : {}),
+    });
+    return { ref, target: { path: entry.path, kind: entry.kind, ...(range ? { lines: range } : {}) } };
+  };
+
   const pick = async (entry: ProjectFileEntry, withLines: boolean): Promise<void> => {
     const range = linesSupported && withLines && entry.kind === 'file' ? lines : null;
     setBusy(true);
     try {
-      const { ref } = await api.sessionFileRef(sessionId, {
-        path: entry.path,
-        kind: entry.kind,
-        ...(range ? { start: range.start, end: range.end } : {}),
-      });
-      onPick([
-        { ref, target: { path: entry.path, kind: entry.kind, ...(range ? { lines: range } : {}) } },
-      ]);
+      onPick([await makePick(entry, range)]);
     } catch (e) {
       setPickError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -213,16 +281,12 @@ export function FilePicker({
     }
     setBusy(true);
     try {
+      const currentKey = current ? pickKey({ ...current, projectId: browsingId, rootId }) : '';
       const items: PickItem[] = await Promise.all(
         picked.map(async (e) => {
           const range =
-            linesSupported && e.kind === 'file' && e.path === current?.path ? lines : null;
-          const { ref } = await api.sessionFileRef(sessionId, {
-            path: e.path,
-            kind: e.kind,
-            ...(range ? { start: range.start, end: range.end } : {}),
-          });
-          return { ref, target: { path: e.path, kind: e.kind, ...(range ? { lines: range } : {}) } };
+            linesSupported && e.kind === 'file' && pickKey(e) === currentKey ? lines : null;
+          return makePick(e, range);
         }),
       );
       onPick(items);
@@ -269,6 +333,71 @@ export function FilePicker({
     enter(entry);
   };
 
+  const switchProject = (nextId: number): void => {
+    setProjectAnchor(null);
+    setProjectPaneOpen(false);
+    if (nextId === browsingId) return;
+    userPickedProject.current = true;
+    setBrowsingProjectId(nextId);
+    setDir('');
+    setQuery('');
+    setSelected(0);
+    setScreen('list');
+    focusPath.current = null;
+    lastLoadKeyRef.current = null;
+    setPickError(null);
+  };
+
+  const projectList = (
+    <ul role="listbox" className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+      {availableProjects.map((p) => {
+        const active = p.projectId === browsingId;
+        return (
+          <li key={p.projectId}>
+            <button
+              type="button"
+              role="option"
+              aria-selected={active}
+              onClick={() => switchProject(p.projectId)}
+              className={
+                active
+                  ? 'flex w-full items-center gap-2 bg-blue-500/15 px-3 py-1.5 text-left text-xs text-neutral-100'
+                  : 'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-edge/[0.04]'
+              }
+            >
+              <Folder className="h-3.5 w-3.5 shrink-0 text-blue-300/80" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{p.name}</span>
+                {p.rootLabel && (
+                  <span className="block truncate font-mono text-10 text-neutral-500">
+                    {p.rootLabel}
+                  </span>
+                )}
+              </span>
+              {active && <Check className="h-3.5 w-3.5 shrink-0 text-blue-300" />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  const projectSwitcher = crossProject && availableProjects.length > 0 ? (
+    <button
+      type="button"
+      title={activeProject?.rootLabel}
+      onClick={(e) => {
+        if (isDesktop) setProjectAnchor((prev) => (prev ? null : e.currentTarget));
+        else setProjectPaneOpen(true);
+      }}
+      className="flex min-w-0 max-w-48 shrink-0 items-center gap-1 rounded border border-edge/[0.1] px-1.5 py-1 text-11 text-neutral-300 hover:bg-edge/[0.05] hover:text-neutral-100"
+    >
+      <Folder className="h-3 w-3 shrink-0 text-blue-300/80" />
+      <span className="min-w-0 truncate">{effectiveRootLabel}</span>
+      {availableProjects.length > 1 && <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />}
+    </button>
+  ) : null;
+
   usePickerKeyboard({
     isDesktop,
     screen,
@@ -289,6 +418,8 @@ export function FilePicker({
     toggleCurrentPick,
     bar: findCtrl.bar,
     setBar: findCtrl.setBar,
+    projectPaneOpen,
+    onCloseProjectPane: () => setProjectPaneOpen(false),
   });
 
   const listProps: FilePickerListProps = {
@@ -297,6 +428,8 @@ export function FilePicker({
     error,
     selected,
     picked,
+    projectId: browsingId,
+    rootId,
     searching,
     dir,
     dirSupported,
@@ -340,7 +473,7 @@ export function FilePicker({
   const previewPane = (
     <FilePickerPreview
       isDesktop={isDesktop}
-      projectId={projectId}
+      projectId={browsingId}
       settled={settled}
       preview={preview}
       sub={sub}
@@ -368,23 +501,35 @@ export function FilePicker({
           screen={screen}
           dir={dir}
           rootPath={rootPath}
-          rootLabel={rootLabel}
+          rootLabel={projectPaneOpen ? t('tasks.fileSelectProject') : effectiveRootLabel}
           query={query}
           onQueryChange={setQuery}
           onGoUp={goUp}
           onClose={onClose}
           searchRef={searchRef}
+          projectSwitcher={projectPaneOpen ? undefined : projectSwitcher}
+          hideSearch={projectPaneOpen}
+          onBack={projectPaneOpen ? () => setProjectPaneOpen(false) : undefined}
+          backDisabled={projectPaneOpen ? false : undefined}
         />
       }
     >
+      {projectAnchor && isDesktop && (
+        <AnchorPopover anchor={projectAnchor} onClose={() => setProjectAnchor(null)} className="w-80 p-1">
+          {projectList}
+        </AnchorPopover>
+      )}
       {/* 体：恒 3 栏（父级列 | 当前操作列 | 预览）。窄屏渐入渐出双面板。
           键盘处理只挂在列表这一侧——预览里是编辑器，方向键归它。 */}
       <div className="flex min-h-0 flex-1 flex-col">
+        {!isDesktop && projectPaneOpen ? (
+          projectList
+        ) : (
         <FilePickerColumns
           isDesktop={isDesktop}
           screen={screen}
           dir={dir}
-          rootLabel={rootLabel}
+          rootLabel={effectiveRootLabel}
           finderCols={finderCols}
           leftW={leftW}
           setLeftW={setLeftW}
@@ -398,12 +543,14 @@ export function FilePicker({
           listPane={listPane}
           previewPane={previewPane}
         />
+        )}
         {/* 已选条：有勾选就整批落定（顺序 = 点选顺序）。窄屏也摆——触屏只能靠它。
             逐枚胶囊列出（2026-11-18 用户裁决，与会话穿梭选择器同款），悬停浮现
             移除 X 可单独撤销；路径长，胶囊内 max-w 截断 + title 揭示全文。 */}
         {picked.length > 0 && (
           <FilePickerPickedBar
             picked={picked}
+            projectLabelOf={(id) => availableProjects.find((p) => p.projectId === id)?.name}
             onRemove={removePicked}
             onClear={clearPicked}
             onCommit={() => void commit()}

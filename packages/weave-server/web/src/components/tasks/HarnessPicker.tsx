@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
+import { Input } from '@/components/ui/input';
 import { useBackPop } from '@/lib/back-pop';
 import { useHarnessCatalog } from '@/lib/harness-catalog';
 import type { ProjectHarness } from '@/lib/api';
@@ -22,6 +24,7 @@ export function HarnessPicker({
   headless,
   onHeadlessChange,
   headlessImplied = false,
+  primaryProject,
   onPick,
   onClose,
 }: {
@@ -36,11 +39,26 @@ export function HarnessPicker({
   onHeadlessChange: (v: boolean) => void;
   /** 终端预设 = Web 终端：新会话恒起 headless，开关退成说明文字。 */
   headlessImplied?: boolean;
+  /** 超级代理宿主仓新建时可选单个主项目（可空；候选 = 活跃且非 superagent 项目）。 */
+  primaryProject?: {
+    value: number | null;
+    onChange: (projectId: number | null) => void;
+    projects: Array<{ id: number; name: string; path: string }>;
+  };
   onPick: (harness: ProjectHarness['id']) => void;
   onClose: () => void;
 }) {
   const t = useT();
   const catalog = useHarnessCatalog();
+  const [primaryOpen, setPrimaryOpen] = useState(false);
+  const [primaryQuery, setPrimaryQuery] = useState('');
+  const selectedPrimary =
+    primaryProject?.projects.find((p) => p.id === primaryProject.value) ?? null;
+  const primaryCandidates = (primaryProject?.projects ?? []).filter((p) => {
+    const q = primaryQuery.trim().toLowerCase();
+    if (!q) return true;
+    return p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q);
+  });
 
   // 移动端返回键/侧滑 = 收起弹层
   useBackPop(true, () => {
@@ -85,6 +103,75 @@ export function HarnessPicker({
           );
         })}
       </ul>
+      {primaryProject && (
+        <div className="border-t border-edge/[0.06] px-2 py-1.5">
+          <button
+            type="button"
+            aria-expanded={primaryOpen}
+            onClick={() => setPrimaryOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 rounded-lg px-0.5 py-0.5 text-left text-10 text-neutral-400 hover:text-neutral-200"
+          >
+            <span className="shrink-0">{t('tasks.primaryProject')}</span>
+            <span className="min-w-0 truncate text-neutral-200">
+              {selectedPrimary ? selectedPrimary.name : t('tasks.primaryProjectNone')}
+            </span>
+          </button>
+          {primaryOpen && (
+            <div className="mt-1 space-y-1">
+              <Input
+                value={primaryQuery}
+                onChange={(e) => setPrimaryQuery(e.target.value)}
+                placeholder={t('tasks.primaryProjectSearch')}
+                className="w-full px-2 py-1 text-11"
+              />
+              <ul className="max-h-40 overflow-y-auto rounded-lg border border-edge/[0.08] p-1">
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      primaryProject.onChange(null);
+                      setPrimaryOpen(false);
+                      setPrimaryQuery('');
+                    }}
+                    className={
+                      primaryProject.value == null
+                        ? 'w-full rounded px-1.5 py-1 text-left text-11 text-blue-200 bg-blue-500/10'
+                        : 'w-full rounded px-1.5 py-1 text-left text-11 text-neutral-300 hover:bg-edge/[0.06]'
+                    }
+                  >
+                    {t('tasks.primaryProjectNone')}
+                  </button>
+                </li>
+                {primaryCandidates.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        primaryProject.onChange(p.id);
+                        setPrimaryOpen(false);
+                        setPrimaryQuery('');
+                      }}
+                      className={
+                        primaryProject.value === p.id
+                          ? 'w-full rounded px-1.5 py-1 text-left text-11 text-blue-200 bg-blue-500/10'
+                          : 'w-full rounded px-1.5 py-1 text-left text-11 text-neutral-300 hover:bg-edge/[0.06]'
+                      }
+                    >
+                      <span className="block truncate">{p.name}</span>
+                      <span className="block truncate font-mono text-10 text-neutral-500">{p.path}</span>
+                    </button>
+                  </li>
+                ))}
+                {primaryCandidates.length === 0 && (
+                  <li className="px-1.5 py-2 text-10 text-neutral-500">
+                    {t('tasks.primaryProjectEmpty')}
+                  </li>
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
       {/* worktree 隔离（B5 最小切片）：开关态由父层持有，面板重开不丢 */}
       <div className="flex items-center justify-between gap-2 border-t border-edge/[0.06] px-2 py-1.5">
         <span className="min-w-0 truncate text-10 text-neutral-500">

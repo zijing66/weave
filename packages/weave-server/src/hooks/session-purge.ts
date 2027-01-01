@@ -38,6 +38,11 @@ export interface SessionPurgeDeps {
   transcriptStore?: { deleteScope(sessionId: string): void };
   /** 会话输出产物索引（可重建缓存，不计数）。 */
   artifacts?: { deleteBySession(sessionId: string): void; pruneExpired?(): number };
+  /** 每会话跨项目元信息：清物化档并落 tombstone/state；sweep 由 sweeper 定时重试。 */
+  sessionContexts?: {
+    deleteSessionContext(sessionId: string): { ok: boolean; pending?: boolean; error?: string };
+    sweep?(now?: number): number;
+  };
 }
 
 /**
@@ -47,7 +52,8 @@ export interface SessionPurgeDeps {
 export function purgeSession(
   deps: SessionPurgeDeps,
   sessionId: string,
-): { events: number; dispatches: number; messages: number } {
+): { events: number; dispatches: number; messages: number; sessionContextPending?: boolean } {
+  const contextResult = deps.sessionContexts?.deleteSessionContext(sessionId);
   const events = deps.events.deleteBySession(sessionId);
   // 事件清完（event_images 随 hook_events 级联删）再回收，否则指针还在、图一条都删不掉
   deps.uploads?.pruneUnreferenced();
@@ -65,5 +71,10 @@ export function purgeSession(
   deps.transcriptStore?.deleteScope(sessionId);
   deps.artifacts?.deleteBySession(sessionId);
   deps.sessions.remove(sessionId);
-  return { events, dispatches, messages };
+  return {
+    events,
+    dispatches,
+    messages,
+    ...(contextResult?.pending ? { sessionContextPending: true } : {}),
+  };
 }

@@ -88,6 +88,7 @@ import { PeerRepository } from '../repositories/peers.js';
 import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath, getFileFactsCachePath, getSystemLogsDir } from '../db/paths.js';
 import { SystemLogStore } from './system-log.js';
 import { dbReadWorkersEnabled, startDbReadWorker } from '../db/read-worker.js';
+import { SessionProjectContextService } from './session-context.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
 import { certFingerprint } from './federation.js';
@@ -165,6 +166,15 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   }
   const projectsMark = prepare.section('projects', '项目仓储与缓存清理');
   const projects = new ProjectRepository(db);
+  const sessionContexts = new SessionProjectContextService(db, { projects });
+  try {
+    const reconciled = sessionContexts.reconcile();
+    if (reconciled.written > 0 || reconciled.removed > 0) {
+      console.log(`[${tag}] session context reconciled: ${reconciled.written} written, ${reconciled.removed} removed`);
+    }
+  } catch (err) {
+    console.error(`[${tag}] session context reconcile failed:`, err);
+  }
   // 索引快照是 cache 档：已删项目的快照没人再读，启动清一次（大仓库一份按 MB 计）。
   pruneFileIndexes(projects.list().map((p) => p.id));
   // git 安装的临时目录同理：崩溃残留没人删，启动清一次。
@@ -516,6 +526,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   });
   const {
     conditionJudge,
+    decisionModel,
     ensureOpen,
     orchestrationEngine,
     extensionBindings,
@@ -567,8 +578,10 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     ingestGate: seedGate,
     architectureHookContext: (projectId) => architecture.workspaceOps.hookContextFor(projectId),
     architecture,
+    sessionContexts,
   });
   const staticDir = resolveStaticDir();
+  sessionContexts.onContextChanged((hostProjectId) => hookPipeline.mirror.syncProject(hostProjectId));
   // 启动后台任务：listen 只等硬前置，业务数据/扫描/预热在 listen 后按序跑，
   // 经 /health 的 boot 字段可查，完成时用 dataBus 失效帧通知前端。
   const backgroundBoot = createBackgroundBoot({
@@ -655,6 +668,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     orchestrationRuns,
     orchestrationEngine,
     conditionJudge,
+    decisionModel,
     extensionBindings,
     extensionExecutions,
     extensionEngine,
@@ -682,6 +696,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     hookPipeline,
     db,
     toolkit,
+    sessionContexts,
     backupEngine,
     moveEngine,
     auth,

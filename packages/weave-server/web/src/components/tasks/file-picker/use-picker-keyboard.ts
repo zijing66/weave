@@ -25,6 +25,8 @@ export function usePickerKeyboard({
   toggleCurrentPick,
   bar,
   setBar,
+  projectPaneOpen = false,
+  onCloseProjectPane,
 }: {
   isDesktop: boolean;
   screen: 'list' | 'preview';
@@ -45,6 +47,8 @@ export function usePickerKeyboard({
   toggleCurrentPick: (entry: ProjectFileEntry) => void;
   bar: 'find' | 'line' | null;
   setBar: Dispatch<SetStateAction<'find' | 'line' | null>>;
+  projectPaneOpen?: boolean;
+  onCloseProjectPane?: () => void;
 }): void {
   /** ESC 关掉选择器（焦点可能落在预览或哪儿都不在，故挂 document 上）。
    *  小工具条开着时先收它——不然一次 ESC 会连面板一起关掉。 */
@@ -53,6 +57,7 @@ export function usePickerKeyboard({
     e.preventDefault();
     e.stopPropagation();
     if (bar) setBar(null);
+    else if (projectPaneOpen) onCloseProjectPane?.();
     else onClose();
   });
 
@@ -60,6 +65,10 @@ export function usePickerKeyboard({
    *  回上一级），退无可退才关弹窗——「返回上一级优先」由 onBack 返回 false
    *  表达（层没退完，钩子补一枚历史记录让下一次返回继续归它）。 */
   useBackPop(true, () => {
+    if (projectPaneOpen) {
+      onCloseProjectPane?.();
+      return true;
+    }
     if (bar) {
       setBar(null);
       return true;
@@ -87,6 +96,7 @@ export function usePickerKeyboard({
   const onKeyDown = (e: KeyboardEvent): void => {
     // 输入法组字中的方向键/回车是宿主输入法的，不抢
     if (isImeComposing(e)) return;
+    if (projectPaneOpen) return;
     // 查找 / 跳行那两个小输入框里，方向键归光标（它们有自己的 Enter 处理）；
     // 搜索框不同：打完词按 ↓ 进列表是主路径，故它下面的方向键照样算导航
     const inInput = isTextInputTarget(e.target);

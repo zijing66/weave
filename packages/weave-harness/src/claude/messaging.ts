@@ -51,20 +51,84 @@ export const CLAUDE_ATTACH: AttachSpec = {
  * （`…/application-30861.yml#L153-163`、`…/work@2026-09-14.md#L81`），
  * 不是我们发明的表示法。
  */
+function isAbsoluteRefPath(p: string): boolean {
+  return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(p);
+}
+
+function parseLineSuffix(raw: string): { rest: string; line: RegExpExecArray | null } {
+  const line = /#L(\d+)(?:-(\d+))?$/.exec(raw);
+  return { rest: line ? raw.slice(0, line.index) : raw, line };
+}
+
+function recognizeClaudeAbsolute(text: string): RecognizedRef[] {
+  const out: RecognizedRef[] = [];
+  for (const m of text.matchAll(/(?:^|\s)@"([^"\r\n]+)"/g)) {
+    const token = m[1]!;
+    const start = m.index + m[0].length - token.length - 3;
+    let end = start + token.length + 3;
+    const trailingInside = token.endsWith('/');
+    const trailingOutside = !trailingInside && text[end] === '/';
+    if (trailingOutside) end += 1;
+    const line = /#L(\d+)(?:-(\d+))?/.exec(text.slice(end, end + 16));
+    if (line && line.index === 0) end += line[0].length;
+    const next = text[end];
+    if (next !== undefined && !/\s/.test(next)) continue;
+    const dir = trailingInside || trailingOutside;
+    const path = trailingInside ? token.slice(0, -1) : token;
+    if (!isAbsoluteRefPath(path)) continue;
+    out.push({
+      start,
+      end,
+      ref: text.slice(start, end),
+      path,
+      kind: dir ? 'dir' : 'file',
+      base: 'absolute',
+      ...(line ? { lines: { start: Number(line[1]), end: Number(line[2] ?? line[1]) } } : {}),
+    });
+  }
+  for (const m of text.matchAll(/(?:^|\s)@([^\s@，。；：！？、（）【】「」『』《》“”‘’…]+)/g)) {
+    const token = m[1]!;
+    const start = m.index + m[0].length - token.length - 1;
+    const end = start + 1 + token.length;
+    const next = text[end];
+    if (next !== undefined && !/\s/.test(next)) continue;
+    if (out.some((r) => start >= r.start && end <= r.end)) continue;
+    const { rest, line } = parseLineSuffix(token);
+    const dir = rest.endsWith('/');
+    const path = dir ? rest.slice(0, -1) : rest;
+    if (!path || !isAbsoluteRefPath(path) || path.startsWith('"')) continue;
+    const from = line ? Number(line[1]) : null;
+    const to = line?.[2] ? Number(line[2]) : from;
+    out.push({
+      start,
+      end,
+      ref: text.slice(start, end),
+      path,
+      kind: dir ? 'dir' : 'file',
+      base: 'absolute',
+      ...(from != null ? { lines: { start: from, end: to! } } : {}),
+    });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
 const CLAUDE_PATH_REF: PathRefSpec = {
   kinds: ['file', 'dir'],
   lines: true,
-  expression: ({ path, kind, lines }) => {
+  absolute: true,
+  expression: ({ path, kind, lines, base }) => {
+    const clean = base === 'absolute' && kind === 'dir' ? path.replace(/[\\/]+$/, '') : path;
     // 含空格才加引号：无空格路径保持裸形状（宿主补全插的就是它）。引号 + #L
     // 组合同样被实测背书（`@"my file.md"#L1` 转录出 file attachment）。
-    const quoted = /\s/.test(path) ? `"${path}"` : path;
+    const quoted = /\s/.test(clean) ? `"${clean}"` : clean;
     if (kind === 'dir') return `@${quoted}/`;
     if (!lines) return `@${quoted}`;
     return lines.start === lines.end
       ? `@${quoted}#L${lines.start}`
       : `@${quoted}#L${lines.start}-${lines.end}`;
   },
-  recognize: (text) => {
+  recognize: (text, opts) => {
+    if (opts?.base === 'absolute') return recognizeClaudeAbsolute(text);
     const out: RecognizedRef[] = [];
     // 词取到空白 / 另一个 `@` / 全角标点为止：中文句子里的引用后面常直接跟「，还有」，
     // 而全角标点不可能出现在路径里（CJK 字母可以，`@文档/说明.md` 照样能认）。
@@ -75,6 +139,9 @@ const CLAUDE_PATH_REF: PathRefSpec = {
       // m[0] = [前导空白]@["][token]["]：从尾部倒推 `@` 的下标（闭引号+token+开引号+@）
       const start = m.index + m[0].length - token.length - 3;
       let end = start + token.length + 3; // 闭引号之后
+      const trailingInside = token.endsWith('/');
+      const trailingOutside = !trailingInside && text[end] === '/';
+      if (trailingOutside) end += 1;
       // 闭引号后照样要求空白（与裸形式同一判据）；`#L` 行区间紧跟闭引号是
       // 手敲的自然延伸，一并认走
       const line = /#L(\d+)(?:-(\d+))?/.exec(text.slice(end, end + 16));
@@ -82,12 +149,14 @@ const CLAUDE_PATH_REF: PathRefSpec = {
       const next = text[end];
       if (next !== undefined && !/\s/.test(next)) continue;
       if (!token || token.startsWith('/') || token.includes(':') || token.includes('#')) continue;
+      const dir = trailingInside || trailingOutside;
+      const path = trailingInside ? token.slice(0, -1) : token;
       out.push({
         start,
         end,
         ref: text.slice(start, end),
-        path: token,
-        kind: 'file',
+        path,
+        kind: dir ? 'dir' : 'file',
         ...(line ? { lines: { start: Number(line[1]), end: Number(line[2] ?? line[1]) } } : {}),
       });
     }

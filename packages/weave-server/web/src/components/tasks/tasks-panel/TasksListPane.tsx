@@ -36,6 +36,7 @@ export function TasksListPane({
   projectId,
   harnesses,
   webMode,
+  superagent = false,
   firstTurnHarnesses,
   sessionsRef,
   gate,
@@ -81,6 +82,7 @@ export function TasksListPane({
   projectId: number;
   harnesses: ProjectHarness[];
   webMode: boolean;
+  superagent?: boolean;
   firstTurnHarnesses: ReadonlySet<Harness>;
   sessionsRef: { current: SessionRow[] | null };
   gate: { current: AwaitGate };
@@ -178,6 +180,7 @@ export function TasksListPane({
             projectId={projectId}
             harnesses={harnesses}
             webMode={webMode}
+            superagent={superagent}
             isDesktop={isDesktop}
             firstTurnHarnesses={firstTurnHarnesses}
             sessionsRef={sessionsRef}
@@ -219,6 +222,7 @@ export function TasksListPane({
           <SessionList
             sessions={visibleSessions}
             statuses={statuses}
+            superagent={superagent}
             selectedId={selectedId}
             highlightId={highlightId}
             onSelect={onSelect}

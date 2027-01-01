@@ -422,4 +422,43 @@ export const SESSIONS_TOOLS = [
     },
     outputSchema: { type: 'object', additionalProperties: true },
   },
+  {
+    name: 'get_session_project_context',
+    description:
+      "Read this session's cross-project metadata (primary project, related projectIds, revision) — superagent host sessions only. Read-only; no user edit UI.",
+    inputSchema: { type: 'object', required: ['sessionId'], properties: { sessionId: { type: 'string' } } },
+    outputSchema: { type: 'object', additionalProperties: true },
+    _meta: { ui: { visibility: ['model'] } },
+  },
+  {
+    name: 'save_session_project_context',
+    description:
+      "Replace this session's related projectIds (CAS with revision; primary project cannot be changed). Pass revision from get_session_project_context; on conflict returns ok=false with revision_conflict and currentRevision — re-read, merge and retry. Superagent host sessions only; no user edit UI.",
+    inputSchema: {
+      type: 'object',
+      required: ['sessionId', 'revision', 'projectIds'],
+      properties: {
+        sessionId: { type: 'string' },
+        revision: { type: 'number' },
+        projectIds: { type: 'array', items: { type: 'number' }, description: 'ordered unique related project ids (<=50, excludes primary)' },
+      },
+    },
+    outputSchema: { type: 'object', additionalProperties: true },
+    _meta: { ui: { visibility: ['model'] } },
+  },
+  {
+    name: 'consider_session_project_context',
+    description:
+      "Ask the configured decision model whether candidate projects are genuinely needed as related work context for the session's latest user prompt. Deterministic yes (P>=0.7) adds them via revision CAS; P<=0.3 skips; uncertain stays undecided. Returns {decided:'decision-model'|'agent', added, skipped, undecided, reason?}; when the decision model is unavailable/undecided the agent decides and saves via save_session_project_context. Never guesses primary.",
+    inputSchema: {
+      type: 'object',
+      required: ['sessionId', 'candidateProjectIds'],
+      properties: {
+        sessionId: { type: 'string' },
+        candidateProjectIds: { type: 'array', items: { type: 'number' } },
+      },
+    },
+    outputSchema: { type: 'object', additionalProperties: true },
+    _meta: { ui: { visibility: ['model'] } },
+  },
 ] as const satisfies readonly McpToolDef[];

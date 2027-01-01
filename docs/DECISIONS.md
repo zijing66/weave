@@ -4,6 +4,7 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2027-01-02
 
+- **超级代理跨项目上下文（2027-01-02 落地，计划 `docs/plan/superagent-cross-project-context.md`）**：元信息由 agent 经 MCP 维护（三工具仅模型可见、无卡片/无用户编辑 UI），主仓只在新建时选；决策候选复用既有决策模型配置与内核裸通道（`createDecisionModelTier` + `readDecisionJudgeConfig`，不新增设置），阈值 ≥0.7 加入 / ≤0.3 跳过 / 中间带与不可用回落 agent 且不写盘；跨项目引用走绝对路径契约，普通会话保持相对引用；所有权衡与实测细节见计划 §4–§8 与 `docs/ARCHITECTURE-DETAIL.md` §38。
 - **配置 · 模型网关拉取对齐 cc-switch（2027-01-02，用户「把资源管理中，config的模型网关的模型拉取对齐CC switch，包括官方，还有自定义网关的模型拉取」+ 追问确认官方走抽象面）**：新增 `OfficialModelsSurface`（`ConfigSurface.officialModels.list`，claude = OAuth `/v1/models`、codex = ChatGPT OAuth `backend-api/codex/models` + `models_cache.json` 回落、agy = `agy models`），能力位 `canFetchOfficialModels` 随 setup-steps 下发、web 只按能力位渲染。自定义网关通用拉取收口 `shared/model-fetch.ts`（cc-switch `fetch_models` 同口径：apiFormat 鉴权头、`modelsUrl` 覆写、候选 URL 回退与兼容后缀剥离、`data[]`/`models[]` 解析、非对话模型过滤），harness `wireFormats[].apiFormat` 声明协议；网关档案与通用网关表新增 `modelsUrl` 字段；server `/harness-config/models` 增 `target:'official'` / `modelsUrl` / `wireFormat` 透传；web 官方条加「拉取官方模型」按钮与结果展示，网关档案表单加模型列表地址输入，拉到的候选经 `model-candidates.ts` 按 harness 持久化并回填配置树模型下拉（同时合并激活档案清单）。验证：harness/shared/model-fetch 单测、claude/codex/antigravity config 单测、server config/gateway 路由单测、根 tsc 与 web tsc；本机当前生效网关实探 `/v1/models?limit=1000` 返回 200（4 个模型）。
 
 ## 2027-01-01

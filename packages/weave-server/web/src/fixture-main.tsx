@@ -106,6 +106,7 @@ const MESSAGING_CAPABILITY: Json = {
   attachKinds: ['image', 'file'],
   pathRefs: true,
   pathRefLines: true,
+  pathRefAbsolute: true,
   pathRefKinds: ['file', 'dir'],
   sideQuestion: true,
   unsupportedReasons: null,

@@ -39,6 +39,7 @@ export const TasksPanel = memo(function TasksPanel({
   onSelectSession,
   projectLabel,
   harnesses,
+  superagent = false,
 }: {
   projectId: number;
   /** 初始选中会话（全局总览跳转用）；不传则默认最新会话。 */
@@ -49,6 +50,8 @@ export const TasksPanel = memo(function TasksPanel({
   projectLabel: string;
   /** 本项目已接入的 harness（init 选择结果，与项目卡标签同源）。 */
   harnesses: ProjectHarness[];
+  /** 超级代理宿主仓（会话元信息展示与新建主项目选择只对它开放）。 */
+  superagent?: boolean;
 }) {
   const t = useT();
   const fb = useActionFeedback();
@@ -242,6 +245,7 @@ export const TasksPanel = memo(function TasksPanel({
         projectId={projectId}
         harnesses={harnesses}
         webMode={webMode}
+        superagent={superagent}
         firstTurnHarnesses={firstTurnHarnesses}
         sessionsRef={sessionsRef}
         gate={terminal.gate}

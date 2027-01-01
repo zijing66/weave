@@ -240,6 +240,31 @@ export interface RecognizedRef {
   path: string;
   kind: 'file' | 'dir';
   lines?: { start: number; end: number };
+  /** 绝对路径引用（跨项目）：映射到的项目与相对路径。 */
+  base?: 'absolute';
+  targetProjectId?: number;
+  projectId?: number;
+  relativePath?: string;
+}
+
+/** 每会话跨项目元信息（GET/PUT /sessions/:id/project-context 的只读视图）。 */
+export interface SessionContextProjectView {
+  id: number;
+  name: string | null;
+  root: string | null;
+  available: boolean;
+  unavailableReason?: 'project_missing' | 'project_forbidden' | 'project_archived';
+}
+
+export interface SessionProjectContextView {
+  state: 'unconfigured' | 'empty' | 'configured' | 'unsupported_version';
+  revision: number;
+  updatedAt: string | null;
+  effectiveAt: string | null;
+  primary: SessionContextProjectView | null;
+  projects: SessionContextProjectView[];
+  mirrorError: string | null;
+  lifecycle: string | null;
 }
 
 /** 旁路会话（claude = /btw）的一条历史：问句由 weave 发出去时记下，回答由采集
@@ -575,6 +600,39 @@ export const sessionApi = {
       { method: 'POST', body: JSON.stringify({ text }) },
     ).then((r) => r.refs),
   /** 引用表达式：带行区间时由服务端按 harness 文法现算（`#L` 这类记号前端不拼）。 */
+  /** 跨项目绝对路径引用：按目标项目根解析并生成表达式（targetProjectId 缺省 = 会话所属项目）。 */
+  sessionPathRef: (
+    sessionId: string,
+    opts: {
+      targetProjectId?: number;
+      relativePath: string;
+      kind?: 'file' | 'dir';
+      lines?: { start: number; end: number };
+      rootId?: string;
+    },
+  ): Promise<{ ref: string; targetProjectId: number; relativePath: string; path: string; kind: 'file' | 'dir' }> =>
+    apiFetch(`/sessions/${encodeURIComponent(sessionId)}/path-ref`, {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(opts.targetProjectId != null ? { targetProjectId: opts.targetProjectId } : {}),
+        relativePath: opts.relativePath,
+        ...(opts.kind ? { kind: opts.kind } : {}),
+        ...(opts.lines ? { lines: opts.lines } : {}),
+        ...(opts.rootId ? { rootId: opts.rootId } : {}),
+      }),
+    }),
+  sessionProjectContext: (sessionId: string): Promise<SessionProjectContextView> =>
+    apiFetch<SessionProjectContextView>(
+      `/sessions/${encodeURIComponent(sessionId)}/project-context`,
+    ),
+  saveSessionProjectContext: (
+    sessionId: string,
+    body: { revision: number; projectIds: number[] },
+  ): Promise<SessionProjectContextView> =>
+    apiFetch<SessionProjectContextView>(
+      `/sessions/${encodeURIComponent(sessionId)}/project-context`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
   sessionFileRef: (
     sessionId: string,
     opts: { path: string; kind?: 'file' | 'dir'; start?: number; end?: number },

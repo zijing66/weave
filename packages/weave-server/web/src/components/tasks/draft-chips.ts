@@ -22,6 +22,8 @@ import {
   REF_KIND_ATTR,
   REF_LINES_ATTR,
   REF_PATH_ATTR,
+  REF_PROJECT_ATTR,
+  REF_ROOT_ATTR,
   SESSION_ATTR,
   SESSION_CHIP_CLASS,
   SESSION_NAME_ATTR,
@@ -45,6 +47,8 @@ export const buildRefChip = (ref: string, target: PickTarget): HTMLElement => {
   chip.setAttribute(REF_PATH_ATTR, target.path);
   chip.setAttribute(REF_KIND_ATTR, target.kind);
   if (target.lines) chip.setAttribute(REF_LINES_ATTR, `${target.lines.start}-${target.lines.end}`);
+  if (target.projectId != null) chip.setAttribute(REF_PROJECT_ATTR, String(target.projectId));
+  if (target.rootId) chip.setAttribute(REF_ROOT_ATTR, target.rootId);
   chip.className = REF_CHIP_CLASS;
   chip.textContent = ref;
   chip.title = ref;

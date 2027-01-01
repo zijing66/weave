@@ -6,6 +6,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 新功能
 
+- **超级代理跨项目上下文与跨项目文件引用**：新建超级代理会话可选主项目；会话卡片只读元信息（悬停卡/触屏底弹层，主仓与关联项目可用性）；内置 MCP 新增 `get/save/consider_session_project_context`（决策模型判断候选引用是否需要，CAS 写关联项目），超级代理出厂规则引导 agent 按引用维护元信息；`list_projects` 支持 `query`/`superagent` 过滤；跨项目文件选择器支持切换项目并生成绝对路径引用（claude/codex），`path-ref`/`refs/recognize` 支持绝对引用映射与歧义检测，普通会话保持原相对引用；出厂托管块与多 harness 装配、codex hooks 信任态读取、路径真实解析与日志脱敏同步落地。
 - **任务归属按语义项目解析（修复派单归因）**：superagent 仓 `projects/<项目>/**` 下的记录/测试/脚本/产物归属 `<项目>` 对应项目（按 `.project-id`/目录名对回），只有超级代理仓自身维护才归 superagent；新增 `GET /projects/resolve-task-project` 与 MCP `resolve_task_project`，`new_session` 支持 `taskPath` 校验（归属不符 409 拒建）；`dispatch` skill 与协调者人设要求派单前先解析归属，`list_projects` 回包补 `superagent` 标记。
 - **首页仪表盘「系统事件」**：事件速率图下新增系统关键日志卡（分级 badge：严重/错误/警告/信息、分类标签、会话名、×N 合并计数、可展开详情与 meta），默认近 1 小时、可切 6h/24h，6h/24h 附按小时堆叠柱；覆盖内存压力进入/恢复、内存不足回收会话成功/失败、会话实例退出/出错、Runtime Host 连接/断连。日志仅内存保留 24 小时并异步落 `cache/logs/system` 小时 JSONL 供重启/崩溃回溯，超过 24h 自动清理；同 code+对象 60 秒内合并为一条 ×N；`GET /system-logs?window=1h|6h|24h` 首次/切窗读取，新事件经既有 `/events` 的 `system.log` 帧直推，不轮询。
 - **超级代理仓自己的会话只允许前台手动创建**：`/projects/:id/new-session` 对 superagent 项目拒绝 MCP/联邦自动创建（`viaMcp`）与项目 token 调用（409，提示仅可从 dashboard 手动创建），前台手动新建照常；协调者人设与 `new_session` MCP 说明同步。

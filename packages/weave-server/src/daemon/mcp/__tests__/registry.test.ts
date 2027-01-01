@@ -67,6 +67,9 @@ const SESSION_SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   open_terminal: { sessionId: 's1' },
   rename_session: { sessionId: 's1', title: 'fix login race' },
   search: { q: 'probe' },
+  get_session_project_context: { sessionId: 's1' },
+  save_session_project_context: { sessionId: 's1', revision: 0, projectIds: [] },
+  consider_session_project_context: { sessionId: 's1', candidateProjectIds: [1] },
 };
 
 describe('MCP 注册表', () => {
@@ -133,6 +136,9 @@ describe('MCP 注册表', () => {
       'open_terminal',
       'rename_session',
       'search',
+      'get_session_project_context',
+      'save_session_project_context',
+      'consider_session_project_context',
     ]);
     for (const tool of SESSIONS_TOOLS) {
       expect(tool.outputSchema.type, `${tool.name} outputSchema`).toBeTruthy();
@@ -560,6 +566,9 @@ describe('MCP 注册表', () => {
     const db = openDatabase(':memory:');
     const projects = new ProjectRepository(db);
     const projectId = projects.register({ path: projectDir, name: 'e2e', token: 't', source: 'init' }).id;
+    const saDir = join(root, 'sa');
+    mkdirSync(saDir, { recursive: true });
+    const sa = projects.register({ path: saDir, name: 'SuperAgent', token: 'sa', source: 'init', superagent: true });
     const { createServer: netCreate } = await import('node:net');
     const probe = netCreate();
     const port = await new Promise<number>((resolve) => {
@@ -585,9 +594,29 @@ describe('MCP 注册表', () => {
       const list = await call('tools/call', { name: 'list_projects', arguments: {} });
       expect(list.status).toBe(200);
       const rows = list.body.result.structuredContent?.projects;
-      expect(rows ?? `isError: ${(list.body.result.content as Array<{ text: string }>)[0]?.text}`).toHaveLength(1);
-      expect(rows[0].path).toBe(projectDir);
+      expect(rows ?? `isError: ${(list.body.result.content as Array<{ text: string }>)[0]?.text}`).toHaveLength(2);
+      expect(rows.find((r: { id: number }) => r.id === projectId)?.path).toBe(projectDir);
       expect(rows[0].token).toBeUndefined();
+      const byQuery = await call('tools/call', {
+        name: 'list_projects',
+        arguments: { query: 'superagent' },
+      });
+      expect(byQuery.body.result.structuredContent.projects.map((p: { id: number }) => p.id)).toEqual([sa.id]);
+      const byPath = await call('tools/call', {
+        name: 'list_projects',
+        arguments: { query: 'e2e' },
+      });
+      expect(byPath.body.result.structuredContent.projects.map((p: { id: number }) => p.id)).toEqual([projectId]);
+      const normalOnly = await call('tools/call', {
+        name: 'list_projects',
+        arguments: { superagent: false },
+      });
+      expect(normalOnly.body.result.structuredContent.projects.map((p: { id: number }) => p.id)).toEqual([projectId]);
+      const saOnly = await call('tools/call', {
+        name: 'list_projects',
+        arguments: { superagent: true },
+      });
+      expect(saOnly.body.result.structuredContent.projects.map((p: { id: number }) => p.id)).toEqual([sa.id]);
 
       const got = await call('tools/call', { name: 'get_project', arguments: { projectId } });
       expect(got.body.result.structuredContent?.project?.id).toBe(projectId);

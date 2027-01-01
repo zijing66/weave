@@ -18,6 +18,8 @@ import {
   REF_KIND_ATTR,
   REF_LINES_ATTR,
   REF_PATH_ATTR,
+  REF_PROJECT_ATTR,
+  REF_ROOT_ATTR,
   type CmdQueryHit,
   type CmdSigil,
   type CmdSource,
@@ -552,11 +554,17 @@ const openChip = (chip: HTMLElement): void => {
   const kind = chip.getAttribute(REF_KIND_ATTR);
   if (!path || (kind !== 'file' && kind !== 'dir')) return;
   const m = /^(\d+)-(\d+)$/.exec(chip.getAttribute(REF_LINES_ATTR) ?? '');
+  const projectRaw = Number(chip.getAttribute(REF_PROJECT_ATTR));
+  const rootId = chip.getAttribute(REF_ROOT_ATTR);
   setPicker({
     chip,
-    initial: m
-      ? { path, kind, lines: { start: Number(m[1]), end: Number(m[2]) } }
-      : { path, kind },
+    initial: {
+      path,
+      kind,
+      ...(m ? { lines: { start: Number(m[1]), end: Number(m[2]) } } : {}),
+      ...(Number.isInteger(projectRaw) && projectRaw > 0 ? { projectId: projectRaw } : {}),
+      ...(rootId ? { rootId } : {}),
+    },
   });
 };
 

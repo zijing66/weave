@@ -246,6 +246,7 @@ export function CategoryDetail({
             onSelectSession={onSelectSession}
             projectLabel={projects.find((p) => p.id === projectId)?.name ?? ''}
             harnesses={projects.find((p) => p.id === projectId)?.harnesses ?? []}
+            superagent={projects.find((p) => p.id === projectId)?.superagent === true}
           />
         ))}
 

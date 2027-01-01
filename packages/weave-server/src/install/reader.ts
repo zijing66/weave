@@ -1,8 +1,12 @@
-import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { AssetNotFoundError } from './installer.js';
 import { assetSurfaces } from '../surfaces.js';
+import {
+  normalizeProjectRelativePath,
+  openProjectFile,
+  PathSecurityError,
+} from '../daemon/project-path.js';
 
 /**
  * Project file reader — serves text content of Claude Code assets for the
@@ -47,17 +51,18 @@ export const MAX_BYTES = 512 * 1024;
  * callers that need it (`resolveProjectFile`) apply their own whitelist on top.
  */
 export function resolveWithinProject(projectPath: string, relPath: string): string {
-  const posix = path.normalize(relPath).replace(/\\/g, '/');
-
-  if (path.isAbsolute(relPath)) {
-    throw new PathEscapeError(`Absolute paths are not allowed: "${relPath}"`);
+  let normalized: string;
+  try {
+    normalized = normalizeProjectRelativePath(relPath);
+  } catch (err) {
+    if (err instanceof PathSecurityError) {
+      throw new PathEscapeError(
+        err.reason === 'escape' ? `Resolved path escapes the project: "${relPath}"` : `Invalid project path: "${relPath}"`,
+      );
+    }
+    throw err;
   }
-  if (posix.split('/').some((seg) => seg === '..')) {
-    throw new PathEscapeError(`Path traversal is not allowed: "${relPath}"`);
-  }
-
-  const abs = path.join(projectPath, posix);
-  // Final containment guard (defence in depth against platform separator tricks).
+  const abs = normalized ? path.join(projectPath, ...normalized.split('/')) : projectPath;
   const root = projectPath.endsWith(path.sep) ? projectPath : projectPath + path.sep;
   if (abs !== projectPath && !abs.startsWith(root)) {
     throw new PathEscapeError(`Resolved path escapes the project: "${relPath}"`);
@@ -70,7 +75,15 @@ export function resolveWithinProject(projectPath: string, relPath: string): stri
  * (`.claude/`, `.codex/`, `.weave/`, the MCP config and the instruction files).
  */
 export function resolveProjectFile(projectPath: string, relPath: string): string {
-  const posix = path.normalize(relPath).replace(/\\/g, '/');
+  let posix: string;
+  try {
+    posix = normalizeProjectRelativePath(relPath);
+  } catch (err) {
+    if (err instanceof PathSecurityError) {
+      throw new PathEscapeError(`Invalid project path: "${relPath}"`);
+    }
+    throw err;
+  }
 
   // harness 顶层目录由各资产面的 skills 根派生（`.claude` / `.codex` / `.agents`），
   // 不在 server 再列一遍。
@@ -93,21 +106,30 @@ export function resolveProjectFile(projectPath: string, relPath: string): string
 
 /** Read a text file from the project, enforcing the allowed-root + size limits. */
 export async function readProjectFile(projectPath: string, relPath: string): Promise<ProjectFile> {
-  const abs = resolveProjectFile(projectPath, relPath);
-  let s;
+  resolveProjectFile(projectPath, relPath);
+  let opened;
   try {
-    s = await stat(abs);
-  } catch {
-    throw new AssetNotFoundError(`File not found: "${relPath}"`);
+    opened = await openProjectFile(projectPath, normalizeProjectRelativePath(relPath));
+  } catch (err) {
+    if (err instanceof PathSecurityError) {
+      if (err.reason === 'not_found') throw new AssetNotFoundError(`File not found: "${relPath}"`);
+      throw new PathEscapeError(`Resolved path escapes the project: "${relPath}"`);
+    }
+    throw err;
   }
-  if (!s.isFile()) {
-    throw new AssetNotFoundError(`Not a file: "${relPath}"`);
+  try {
+    const s = opened.stat;
+    if (!s.isFile()) {
+      throw new AssetNotFoundError(`Not a file: "${relPath}"`);
+    }
+    if (s.size > MAX_BYTES) {
+      throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
+    }
+    const content = await opened.handle.readFile('utf-8');
+    return { content, size: s.size };
+  } finally {
+    await opened.handle.close().catch(() => {});
   }
-  if (s.size > MAX_BYTES) {
-    throw new FileTooLargeError(`File exceeds ${MAX_BYTES} bytes: "${relPath}"`);
-  }
-  const content = await readFile(abs, 'utf-8');
-  return { content, size: s.size };
 }
 
 /** Read a machine-level harness file (`~/.claude/…`, `~/.codex/…`).

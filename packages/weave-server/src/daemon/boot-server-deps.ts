@@ -57,6 +57,7 @@ export interface BootServerDepsInput {
   orchestrationRuns: WeaveServerDeps['orchestrationRuns'];
   orchestrationEngine: WeaveServerDeps['orchestrationEngine'];
   conditionJudge: WeaveServerDeps['conditionJudge'];
+  decisionModel?: WeaveServerDeps['decisionModel'];
   extensionBindings: WeaveServerDeps['extensionBindings'];
   extensionExecutions: WeaveServerDeps['extensionExecutions'];
   extensionEngine: WeaveServerDeps['extensionEngine'];
@@ -88,6 +89,7 @@ export interface BootServerDepsInput {
   moveEngine: WeaveServerDeps['moveEngine'];
   auth: WeaveServerDeps['auth'];
   architecture: WeaveServerDeps['architecture'];
+  sessionContexts?: WeaveServerDeps['sessionContexts'];
 }
 
 export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
@@ -140,6 +142,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     orchestrationRuns,
     orchestrationEngine,
     conditionJudge,
+    decisionModel,
     extensionBindings,
     extensionExecutions,
     extensionEngine,
@@ -171,6 +174,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     moveEngine,
     auth,
     architecture,
+    sessionContexts,
   } = input;
   const sessionArtifacts =
     sessionArtifactsIn ??
@@ -239,6 +243,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     orchestrationRuns,
     orchestrationEngine,
     conditionJudge,
+    decisionModel,
     extensionBindings,
     extensionExecutions,
     extensionEngine,
@@ -278,6 +283,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     moveEngine,
     auth,
     architecture,
+    sessionContexts,
     // 未建档实例（占位会话）解析：读端点会话归属闸与投递器同一份（活实例即会话）。
     unboundInstanceOf: messageDeliverer.unboundInstanceOf,
   };

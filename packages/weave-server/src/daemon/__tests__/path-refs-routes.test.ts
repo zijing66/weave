@@ -9,6 +9,8 @@ import { HookEventRepository } from '../../repositories/hook-events.js';
 import { ProjectRepository } from '../../repositories/projects.js';
 import { SessionRepository } from '../../repositories/sessions.js';
 import { handleHooksRoutes } from '../hooks-routes.js';
+import { runWithCallerScope } from '../caller-scope.js';
+import { SessionProjectContextService } from '../session-context.js';
 import type { WeaveServerDeps } from '../server.js';
 
 /**
@@ -114,19 +116,40 @@ describe('路径引用路由', { timeout: 30_000 }, () => {
     expect((hit.body as { ref: string }).ref).toBe('src/a.ts');
   });
 
-  it('③ 能力矩阵带 pathRefLines / pathRefKinds（选择器据它决定摆不摆行号与目录引用）', async () => {
+  it('③ 能力矩阵带 pathRefLines / pathRefKinds / pathRefAbsolute（选择器据它决定摆不摆行号与目录引用）', async () => {
     const hit = await call('/messaging/capabilities');
     const body = hit.body as {
-      capabilities: { harness: string; pathRefs: boolean; pathRefLines: boolean; pathRefKinds: string[] }[];
+      capabilities: {
+        harness: string;
+        pathRefs: boolean;
+        pathRefLines: boolean;
+        pathRefAbsolute: boolean;
+        pathRefKinds: string[];
+      }[];
     };
     const claude = body.capabilities.find((c) => c.harness === 'claude')!;
     expect(claude.pathRefs).toBe(true);
     expect(claude.pathRefLines).toBe(true);
+    expect(claude.pathRefAbsolute).toBe(true);
     expect(claude.pathRefKinds).toEqual(['file', 'dir']);
     const codex = body.capabilities.find((c) => c.harness === 'codex')!;
     expect(codex.pathRefs).toBe(true);
     expect(codex.pathRefLines).toBe(false);
+    expect(codex.pathRefAbsolute).toBe(true);
     expect(codex.pathRefKinds).toEqual(['file', 'dir']);
+  });
+
+  it('③b 非法 kind / 绝对路径 / 越界 path / scope 越界都拒', async () => {
+    registerSession('claude');
+    expect((await call('/sessions/sess/ref?path=src/a.ts&kind=weird')).status).toBe(400);
+    expect((await call('/sessions/sess/ref?path=../escape')).status).toBe(400);
+    expect((await call('/sessions/sess/ref?path=%2Fetc%2Fpasswd')).status).toBe(400);
+    expect((await call('/sessions/sess/ref?path=src/a.ts&start=x')).status).toBe(400);
+    expect((await call('/sessions/sess/ref?path=src/a.ts&end=3')).status).toBe(400);
+    const scoped = await runWithCallerScope({ scopeProjects: [] }, () =>
+      call('/sessions/sess/ref?path=src/a.ts'),
+    );
+    expect(scoped.status).toBe(403);
   });
 
   it('④ 反向认引用：只认文法、存在性由索引判（索引里没有的不变胶囊）', async () => {
@@ -170,5 +193,216 @@ describe('路径引用路由', { timeout: 30_000 }, () => {
     expect(hit.status).toBe(200);
     const body = hit.body as { refs: { path: string; ref: string }[] };
     expect(body.refs.map((r) => [r.path, r.ref])).toEqual([['src/a.ts', 'src/a.ts']]);
+  });
+
+  it('⑥ 跨项目绝对路径引用：按项目根生成表达式、行区间、rootId/worktree 拒绝、scope 与归档校验', async () => {
+    const projects = new ProjectRepository(db);
+    const otherPath = join(root, 'other');
+    mkdirSync(join(otherPath, 'lib'), { recursive: true });
+    writeFileSync(join(otherPath, 'lib', 'b.ts'), 'export const b = 2;\n');
+    const host = projects.register({ path: projectPath, name: 'host', token: 'tok-host', source: 'init', superagent: true });
+    const other = projects.register({ path: otherPath, name: 'other', token: 'tok-other', source: 'init' });
+    new SessionRepository(db).touch('sess', host.id);
+    new HookEventRepository(db).insert({
+      projectId: host.id,
+      source: 'claude',
+      eventType: 'SessionStart',
+      sessionId: 'sess',
+      payload: '{}',
+    });
+    const abs = join(otherPath, 'lib', 'b.ts');
+    const made = await call('/sessions/sess/path-ref', {
+      targetProjectId: other.id,
+      relativePath: 'lib/b.ts',
+      lines: { start: 2, end: 4 },
+    });
+    expect(made.status).toBe(200);
+    expect(made.body).toMatchObject({
+      targetProjectId: other.id,
+      relativePath: 'lib/b.ts',
+      kind: 'file',
+      lines: { start: 2, end: 4 },
+    });
+    expect((made.body as { path: string }).path).toBe(abs);
+    expect((made.body as { ref: string }).ref).toBe(`@${abs}#L2-4`);
+    // 目录 + kind 校验
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib',
+          kind: 'file',
+        })
+      ).status,
+    ).toBe(400);
+    const dirRef = await call('/sessions/sess/path-ref', {
+      targetProjectId: other.id,
+      relativePath: 'lib',
+      kind: 'dir',
+    });
+    expect(dirRef.status).toBe(200);
+    expect((dirRef.body as { ref: string }).ref).toBe(`@${join(otherPath, 'lib')}/`);
+    // rootId 非 main 拒绝
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib/b.ts',
+          rootId: 'wt:demo',
+        })
+      ).status,
+    ).toBe(409);
+    // 越界路径 / 不存在 / 行区间非法 / dir 带 lines
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: '../host/src/a.ts',
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib/nope.ts',
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib/b.ts',
+          lines: { start: 4, end: 2 },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib',
+          kind: 'dir',
+          lines: { start: 1, end: 1 },
+        })
+      ).status,
+    ).toBe(400);
+    // scope 越界
+    const scoped = await runWithCallerScope({ scopeProjects: [host.id] }, () =>
+      call('/sessions/sess/path-ref', { targetProjectId: other.id, relativePath: 'lib/b.ts' }),
+    );
+    expect(scoped.status).toBe(403);
+    // 归档项目拒
+    projects.setArchived(other.id, true);
+    expect(
+      (
+        await call('/sessions/sess/path-ref', {
+          targetProjectId: other.id,
+          relativePath: 'lib/b.ts',
+        })
+      ).status,
+    ).toBe(409);
+  });
+
+  it('⑦ 绝对引用反向识别：映射到唯一项目；多项目根重叠命中 409 ambiguous_project_root', async () => {
+    const projects = new ProjectRepository(db);
+    const wrapped = join(projectPath, 'nested');
+    mkdirSync(wrapped, { recursive: true });
+    writeFileSync(join(wrapped, 'c.ts'), 'export const c = 3;\n');
+    const host = projects.register({ path: projectPath, name: 'host', token: 'tok-host', source: 'init' });
+    const nested = projects.register({ path: wrapped, name: 'nested', token: 'tok-nested', source: 'init' });
+    new SessionRepository(db).touch('sess', host.id);
+    new HookEventRepository(db).insert({
+      projectId: host.id,
+      source: 'claude',
+      eventType: 'SessionStart',
+      sessionId: 'sess',
+      payload: '{}',
+    });
+    const nestedFile = join(wrapped, 'c.ts');
+    const hit = await call('/sessions/sess/refs/recognize', { text: `改 @${nestedFile}#L3` });
+    expect(hit.status).toBe(409);
+    expect((hit.body as { error: string }).error).toBe('ambiguous_project_root');
+    const direct = join(projectPath, 'src', 'a.ts');
+    const ok = await call('/sessions/sess/refs/recognize', { text: `改 @${direct}` });
+    expect(ok.status).toBe(200);
+    const refs = (ok.body as {
+      refs: {
+        ref: string;
+        path: string;
+        kind: string;
+        base: string;
+        projectId: number;
+        targetProjectId: number;
+        relativePath: string;
+        lines?: object;
+      }[];
+    }).refs;
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({
+      ref: `@${direct}`,
+      path: direct,
+      kind: 'file',
+      base: 'absolute',
+      projectId: host.id,
+      targetProjectId: host.id,
+      relativePath: 'src/a.ts',
+    });
+    // codex 绝对裸路径（无行区间文法）
+    new SessionRepository(db).touch('sess-codex', host.id);
+    new HookEventRepository(db).insert({
+      projectId: host.id,
+      source: 'codex',
+      eventType: 'SessionStart',
+      sessionId: 'sess-codex',
+      payload: '{}',
+    });
+    const codexRef = await call('/sessions/sess-codex/path-ref', {
+      targetProjectId: host.id,
+      relativePath: 'src/a.ts',
+      lines: { start: 1, end: 1 },
+    });
+    expect(codexRef.status).toBe(200);
+    expect(codexRef.body).toMatchObject({ ref: direct, path: direct, targetProjectId: host.id });
+    const codexHits = await call('/sessions/sess-codex/refs/recognize', { text: `看 ${direct}` });
+    expect(codexHits.status).toBe(200);
+    expect((codexHits.body as { refs: unknown[] }).refs).toHaveLength(1);
+    // nested 项目存在但未在同名会命中两项目 → 仅测 host 外不存在路径不误命中
+    const half = join(root, 'nope.ts');
+    expect((await call('/sessions/sess/refs/recognize', { text: `看 @${half}` })).body).toEqual({ refs: [] });
+    void nested;
+  });
+
+  it('⑧ pending / operation path-ref：按记录 harness 生成、缺记录 404、scope 403', async () => {
+    const projects = new ProjectRepository(db);
+    const host = projects.register({ path: projectPath, name: 'host', token: 'tok-host', source: 'init', superagent: true });
+    const svc = new SessionProjectContextService(db, { dataDir: root, projects });
+    deps.sessionContexts = svc;
+    svc.createOperation({ operationId: 'op-1', projectId: host.id, harness: 'claude', requestHash: 'h' });
+    svc.createPending({
+      instanceId: 'inst-1',
+      operationId: 'op-1',
+      projectId: host.id,
+      harness: 'claude',
+      context: {},
+    });
+    const pending = await call('/session-context/pending/inst-1/path-ref', {
+      relativePath: 'src/a.ts',
+    });
+    expect(pending.status).toBe(200);
+    expect((pending.body as { ref: string }).ref).toBe(`@${join(projectPath, 'src', 'a.ts')}`);
+    const op = await call('/session-context/operations/op-1/path-ref', {
+      relativePath: 'src/a.ts',
+      kind: 'file',
+    });
+    expect(op.status).toBe(200);
+    expect((op.body as { targetProjectId: number }).targetProjectId).toBe(host.id);
+    expect((await call('/session-context/pending/nope/path-ref', { relativePath: 'a' })).status).toBe(404);
+    expect((await call('/session-context/operations/nope/path-ref', { relativePath: 'a' })).status).toBe(404);
+    const scoped = await runWithCallerScope({ scopeProjects: [] }, () =>
+      call('/session-context/operations/op-1/path-ref', { relativePath: 'src/a.ts' }),
+    );
+    expect(scoped.status).toBe(403);
   });
 });

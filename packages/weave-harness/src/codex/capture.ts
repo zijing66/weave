@@ -264,6 +264,27 @@ export async function stripProjectCapture(projectPath: string): Promise<void> {
   await writeHooksFile(file, doc);
 }
 
+/** 读 config.toml 里是否存在 hooks.json 对应的 trusted_hash（只读；不代签）。 */
+async function readHooksTrust(deps: CaptureDeps = {}): Promise<boolean | null> {
+  const file = path.join(codexHome(deps.home), 'config.toml');
+  let raw: string;
+  try {
+    raw = await readFile(file, 'utf-8');
+  } catch {
+    return null;
+  }
+  const lines = raw.split(/\r?\n/);
+  let inWeaveSection = false;
+  for (const line of lines) {
+    if (/^\s*\[/.test(line)) {
+      inWeaveSection = line.includes('hooks.state') && /hooks\.json/i.test(line);
+      continue;
+    }
+    if (inWeaveSection && /trusted_hash\s*=\s*"[^"]+"/.test(line)) return true;
+  }
+  return false;
+}
+
 export const CODEX_CAPTURE: CaptureSurface = {
   harness: 'codex',
   readUserCapture: (deps) => readUserCapture(deps),
@@ -271,4 +292,5 @@ export const CODEX_CAPTURE: CaptureSurface = {
   uninstallUserCapture: (deps) => uninstallUserCapture(deps),
   stripProjectCapture,
   scriptHealth: (deps) => readScriptHealth(deps),
+  readHooksTrust,
 };
