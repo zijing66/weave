@@ -455,8 +455,9 @@ export const HARNESS_SESSION_CONTROL: Record<Harness, HarnessSessionControl> = {
    * bypassPermissions（schema 里其余枚举从不产出），真实档位由 Codex transcript
    * probe 从 rollout `turn_context` / `thread_settings_applied` 的
    * approval_policy + permission_profile 解析（见 `CODEX_TRANSCRIPT_PROBE.modeAt`）。
-   * modelNames 留空按 `/model <名>` 自填口径（网关模型 ID 动态）；档位词表取
-   * 二进制 ReasoningEffort 枚举，切换走 `/model --reasoning=<level>`（0.174 实测）。
+   * modelNames 留空：模型候选与各模型档位走 harness 会话模型目录面（`codex/models.ts`
+   * 读宿主模型目录文件；目录外模型宿主 `/model` 不认）；目录取不到时 web 回落自填。
+   * 档位词表取二进制 ReasoningEffort 枚举，切换走 `/model --reasoning=<level>`（0.174 实测）。
    */
   codex: {
     modeNames: ['read-only', 'workspace', 'ask-for-approval', 'approve-for-me', 'full-access', 'yolo', 'no-approval', 'custom'],

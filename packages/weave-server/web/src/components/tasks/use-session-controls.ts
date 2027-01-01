@@ -75,7 +75,7 @@ const currentMode = modeLabelOf(sessionControl, rawMode);
 const currentModel = sessionRow?.model ?? null;
 /** 档位全梯子（展示）与当前模型可用的子集（模型×档位关联，未知模型 = 全梯子）：滑条按子集置灰。 */
 const effortLevels = sessionControl.effortLevels;
-const availableEffortLevels = effortLevelsForModelOf(sessionControl, currentModel);
+const availableEffortLevels = effortLevelsForModelOf(sessionControl, currentModel, modelTargets);
 /** 上下文占用读数（「上一轮完成时」）：humanize 到 k/M；没跑过一轮 = 不摆。 */
 const contextLabel = humanizeTokens(sessionRow?.contextTokens ?? null);
 /** 刚打出 Shift+Tab、新模式还没被任何事件回报：记下切换前的值，变了即收。 */

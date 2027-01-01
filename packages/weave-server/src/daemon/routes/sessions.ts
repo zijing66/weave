@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { homedir as osHomedir } from 'node:os';
 import { z } from 'zod';
 import { HARNESS_KEYS, HARNESS_SESSION_CONTROL, isHarness, type Harness } from '@weavecode/core';
 import { aliasOfModel, modelAliasTargets, pidAliveOf, type ModelAliasTarget } from '@weavecode/harness';
@@ -21,7 +22,7 @@ import { projectOfSession } from './session-insights/context.js';
 import { hooksRoot } from '../../hooks/mirror.js';
 import { openSessionTerminal, transcriptState } from '../session-open.js';
 import { combinedInstancesOf, combinedLivenessOf } from '../liveness.js';
-import { activitySurfaceFor, sessionTitleSurfaceFor } from '../../surfaces.js';
+import { activitySurfaceFor, sessionModelsSurfaceFor, sessionTitleSurfaceFor } from '../../surfaces.js';
 import { RpgRoutingDecisionRepository } from '../../rpg/routing.js';
 import { verifySessionTarget } from '../session-target.js';
 import { projectInScope, scopedProjectIds } from '../caller-scope.js';
@@ -248,9 +249,15 @@ export async function handleSessionRoutes(
     // 每次响应都下发全量 harness 目录（`?ids=` 单行补拉也完整）：前端按 harness
     // 取词表，局部响应缺键会把别家会话的下拉词表冲掉。
     const catalog: Record<string, ModelAliasTarget[]> = {};
+    const homedir = osHomedir();
     for (const h of HARNESS_KEYS) {
       const names = HARNESS_SESSION_CONTROL[h]?.modelNames ?? [];
-      catalog[h] = names.length > 0 ? modelAliasTargets(names) : [];
+      if (names.length > 0) {
+        catalog[h] = modelAliasTargets(names);
+        continue;
+      }
+      // 静态表留空的 harness（模型目录随宿主/网关变）：问 harness 自己的目录面
+      catalog[h] = (await sessionModelsSurfaceFor(h)?.list({ homedir })) ?? [];
     }
     // 宿主侧当前生效名（titles 面，claude = 注册表落盘名）：`#` 引用序列化成
     // `#<名>` 收件人标注、宿主 SendMessage 按名字寻址——pending 改名宿主还没消费，

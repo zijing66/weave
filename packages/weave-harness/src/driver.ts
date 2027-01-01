@@ -13,7 +13,13 @@ import type { RecapSurface } from './driver/recap.js';
 import type { CommandsSurface, ProvisionSurface } from './driver/commands.js';
 import type { LivenessSurface } from './driver/liveness.js';
 import type { RewindSurface } from './driver/rewind.js';
-import type { SessionTitleSurface, MemorySinkSurface, AuthProbeSurface, TranscriptProbeSurface } from './driver/session.js';
+import type {
+  SessionTitleSurface,
+  MemorySinkSurface,
+  AuthProbeSurface,
+  TranscriptProbeSurface,
+  SessionModelsSurface,
+} from './driver/session.js';
 import type { ActivitySurface } from './driver/activity.js';
 import type { TranscriptProjectorSurface } from './driver/transcript.js';
 import type { ToolPreviewSurface } from './driver/tool-preview.js';
@@ -98,6 +104,8 @@ export interface HarnessDriver {
   toolPreview?: ToolPreviewSurface;
   /** 输出产物面（非能力槽）；缺席 = 该 harness 不从转录提取产出文档路径。 */
   artifacts?: ArtifactsSurface;
+  /** 会话模型目录面（非能力槽）；缺席 = 该 harness 的模型候选只有 core 静态别名表。 */
+  sessionModels?: SessionModelsSurface;
 }
 
 /**

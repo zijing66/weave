@@ -1,8 +1,20 @@
 /**
- * titles / memorySink / authProbe / transcriptProbe 面
+ * titles / memorySink / authProbe / transcriptProbe / sessionModels 面
  */
 
 import type { Harness } from '@weavecode/core';
+import type { ModelAliasTarget } from '../claude/model-aliases.js';
+
+/**
+ * 会话模型目录面（非能力槽）：宿主 `/model` 此刻认的模型清单，连同各模型可调的
+ * 思考强度档位。静态别名表（core `modelNames`）答不了的那部分 harness 挂本面
+ * （目录随网关 / 宿主版本变）；清单项的 alias = `/model` 收的模型 ID，actual =
+ * 宿主的展示名。null = 取不到（宿主未装 / 起不来 / 超时）。
+ */
+export interface SessionModelsSurface {
+  readonly harness: Harness;
+  list(ctx: { homedir: string }): Promise<ModelAliasTarget[] | null>;
+}
 
 /**
  * 会话标题读写面：宿主侧**用户自定义名**（codex = thread name，落 session_index

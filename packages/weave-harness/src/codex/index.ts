@@ -25,7 +25,9 @@ import { CODEX_WIDGETS } from './widgets.js';
 import { CODEX_TRANSCRIPT_PROBE } from './transcript.js';
 import { CODEX_TOOL_PREVIEW } from './tool-preview.js';
 import { CODEX_ARTIFACTS } from './artifacts.js';
+import { CODEX_SESSION_MODELS } from './models.js';
 
+export { CODEX_SESSION_MODELS, createCodexSessionModels } from './models.js';
 export { CODEX_DETECTOR } from './detect.js';
 export { CODEX_PLUGIN_STATE } from './plugin-state.js';
 export { CODEX_IMAGES } from './images.js';
@@ -126,4 +128,5 @@ export const CODEX_DRIVER: HarnessDriver = {
   memorySink: CODEX_MEMORY,
   toolPreview: CODEX_TOOL_PREVIEW,
   artifacts: CODEX_ARTIFACTS,
+  sessionModels: CODEX_SESSION_MODELS,
 };

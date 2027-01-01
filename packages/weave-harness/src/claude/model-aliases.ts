@@ -8,6 +8,10 @@ export interface ModelAliasTarget {
   alias: string;
   /** 该别名此刻真跑的模型 ID；等于 alias = 没被换过名。 */
   actual: string;
+  /** 该模型可调的思考强度档位（宿主模型目录声明；缺省 = 全梯子）。 */
+  effortLevels?: readonly string[];
+  /** 该模型的默认思考强度档位（换模型时宿主落到这一档）。 */
+  defaultEffort?: string;
 }
 
 /**

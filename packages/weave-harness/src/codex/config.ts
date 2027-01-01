@@ -91,7 +91,7 @@ function managedKeysOf(values: Record<string, unknown>): readonly string[] {
  * `model_catalog_json` 的路径解析对齐 codex-rs（AbsolutePathBufGuard）：
  * 相对路径按 CODEX_HOME 解析、`~` 前缀展开到用户主目录，绝对路径原样。
  */
-function resolveCatalogPath(raw: string, home: string): string {
+export function resolveCodexCatalogPath(raw: string, home: string): string {
   let p = raw.trim();
   if (p === '~') return home;
   if (p.startsWith('~/') || p.startsWith('~\\')) p = path.join(home, p.slice(2));
@@ -156,7 +156,7 @@ export async function modelsOf(input: {
   if (typeof catalogPath !== 'string' || !catalogPath.trim()) {
     return { models: [], baseUrl, credential: token ? 'set' : 'none' };
   }
-  const target = resolveCatalogPath(catalogPath, input.homedir ?? osHomedir());
+  const target = resolveCodexCatalogPath(catalogPath, input.homedir ?? osHomedir());
   let raw: string;
   try {
     raw = await fs.readFile(target, 'utf-8');

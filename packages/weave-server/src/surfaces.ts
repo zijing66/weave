@@ -20,6 +20,7 @@ import {
   type RecapSurface,
   type ResumeCommandSpec,
   type RewindSurface,
+  type SessionModelsSurface,
   type SessionTitleSurface,
   type StatuslineSurface,
   type ToolPreviewSurface,
@@ -272,6 +273,11 @@ export function configSurfaces(): Array<{ harness: Harness; surface: ConfigSurfa
  */
 export function sessionTitleSurfaceFor(harness: Harness): SessionTitleSurface | null {
   return registry.get(harness)?.titles ?? null;
+}
+
+/** 按 harness 取会话模型目录面；null = 该 harness 的模型候选只有 core 静态别名表。 */
+export function sessionModelsSurfaceFor(harness: Harness): SessionModelsSurface | null {
+  return registry.get(harness)?.sessionModels ?? null;
 }
 
 /**

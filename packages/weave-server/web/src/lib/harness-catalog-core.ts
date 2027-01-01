@@ -7,6 +7,7 @@ import type {
   HarnessCompaction,
   HarnessSessionControl,
 } from '@weavecode/core/harness';
+import type { ModelAliasTarget } from '@weavecode/harness';
 import type { HarnessDescriptor, InstallCapabilities } from './api';
 
 export interface HarnessCatalog {
@@ -74,13 +75,23 @@ export function modeLabelOf(
   return control?.modeLabels?.[mode] ?? mode;
 }
 
-/** 当前模型可用的档位子集（模型×档位关联，未知模型 = 全梯子）。 */
+/** 当前模型可用的档位子集：宿主模型目录里该模型声明的档位优先，其次静态
+ *  「模型前缀 → 档位」关联；都没有 / 模型未知 = 全梯子。 */
 export function effortLevelsForModelOf(
   control: HarnessSessionControl | null | undefined,
   modelName: string | null | undefined,
+  models?: readonly ModelAliasTarget[],
 ): readonly string[] {
   if (!control) return [];
   const all = control.effortLevels;
+  const target = modelName
+    ? models?.find((m) => m.alias === modelName || m.actual === modelName)
+    : undefined;
+  if (target?.effortLevels?.length) {
+    const allowed = new Set(target.effortLevels);
+    const subset = all.filter((l) => allowed.has(l));
+    return subset.length > 0 ? subset : all;
+  }
   const entries = control.modelEffortLevels;
   if (!entries?.length || !modelName) return all;
   let best: { prefix: string; levels: readonly string[] } | null = null;
