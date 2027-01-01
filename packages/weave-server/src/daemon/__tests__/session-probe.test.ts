@@ -395,6 +395,7 @@ describe('SessionProbe', () => {
       mode: 'plan',
       effort: 'high',
       contextTokens: 15,
+      contextWindow: null,
       transcriptPresent: true,
       interruptedAt: Date.parse(at),
     });
@@ -405,7 +406,38 @@ describe('SessionProbe', () => {
       mode: null,
       effort: null,
       contextTokens: null,
+      contextWindow: null,
       transcriptPresent: null,
+      interruptedAt: null,
+    });
+  });
+
+  it('codex 会话快照从 rollout 读出模型/档位/上下文占用/窗口', () => {
+    const file = tmpFile();
+    const lines = [
+      { type: 'turn_context', timestamp: '2026-12-31T10:00:00.000Z', payload: { model: 'ftm', effort: 'high' } },
+      {
+        type: 'event_msg',
+        timestamp: '2026-12-31T10:00:01.000Z',
+        payload: {
+          type: 'token_count',
+          info: {
+            last_token_usage: { input_tokens: 800, cached_input_tokens: 200, output_tokens: 50 },
+            model_context_window: 258400,
+          },
+        },
+      },
+    ];
+    writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    const probe = new SessionProbe(undefined, undefined, undefined, undefined, () => 'codex');
+    probe.noteTranscript('s1', file);
+    expect(probe.snapshotOf('s1')).toEqual({
+      model: 'ftm',
+      mode: null,
+      effort: 'high',
+      contextTokens: 850,
+      contextWindow: 258400,
+      transcriptPresent: true,
       interruptedAt: null,
     });
   });
@@ -445,6 +477,7 @@ describe('SessionProbe', () => {
       mode: null,
       effort: null,
       contextTokens: null,
+      contextWindow: null,
       transcriptPresent: true,
       interruptedAt: Date.parse(at),
     });
@@ -454,6 +487,7 @@ describe('SessionProbe', () => {
       mode: null,
       effort: null,
       contextTokens: null,
+      contextWindow: null,
       transcriptPresent: null,
       interruptedAt: null,
     });

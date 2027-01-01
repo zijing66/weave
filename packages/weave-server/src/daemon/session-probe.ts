@@ -27,10 +27,10 @@ import { transcriptProbeFor } from '../surfaces.js';
 
 /** 尾读字节数：中断标记落在这一轮末尾（其后最多几条收尾/附属记录），64KB 足够。 */
 const TAIL_BYTES = 64 * 1024;
-const PROBE_CACHE_NS = 'session-probe-v1';
+const PROBE_CACHE_NS = 'session-probe-v2';
 
 /** 没有可答的事实（未登记路径）。 */
-const NO_FACTS = { model: null, mode: null, effort: null, contextTokens: null } as const;
+const NO_FACTS = { model: null, mode: null, effort: null, contextTokens: null, contextWindow: null } as const;
 
 function probeSigOf(st: BigIntStats): string {
   return `${st.dev}:${st.ino}:${st.birthtimeNs}:${st.size}:${st.mtimeNs}`;
@@ -258,6 +258,7 @@ function emptyFacts(size: number): TailFacts {
     mode: null,
     effort: null,
     contextTokens: null,
+    contextWindow: null,
     lastAssistant: null,
   };
 }
@@ -271,6 +272,7 @@ interface TailFacts {
   mode: string | null;
   effort: EffortFact | null;
   contextTokens: number | null;
+  contextWindow: number | null;
   lastAssistant: { at: string; outputTokens: number } | null;
 }
 
@@ -299,7 +301,13 @@ export class SessionProbe {
   /** sessionId → 最后已知的模型/模式/上下文占用（读到就记；见 `latched`）。 */
   private readonly known = new Map<
     string,
-    { model: string | null; mode: string | null; effort: EffortFact | null; contextTokens: number | null }
+    {
+      model: string | null;
+      mode: string | null;
+      effort: EffortFact | null;
+      contextTokens: number | null;
+      contextWindow: number | null;
+    }
   >();
   /**
    * sessionId → 宿主落定的换模型（`PostModelSwitch`）+ 记下的那一刻转录里还是哪个
@@ -483,6 +491,7 @@ export class SessionProbe {
     mode: string | null;
     effort: string | null;
     contextTokens: number | null;
+    contextWindow: number | null;
     transcriptPresent: boolean | null;
     interruptedAt: number | null;
   } {
@@ -494,6 +503,7 @@ export class SessionProbe {
       mode: this.modeOf(sessionId, latched.mode),
       effort: this.effortOf(sessionId, latched.effort),
       contextTokens: latched.contextTokens,
+      contextWindow: latched.contextWindow,
       transcriptPresent: path ? (facts ? facts.size > 0 : false) : null,
       interruptedAt:
         facts && lastMainEventAt !== undefined ? this.interruptedFrom(facts, lastMainEventAt) : null,
@@ -510,6 +520,7 @@ export class SessionProbe {
     mode: null;
     effort: null;
     contextTokens: null;
+    contextWindow: null;
     transcriptPresent: boolean | null;
     interruptedAt: number | null;
   } {
@@ -531,6 +542,7 @@ export class SessionProbe {
       mode: null,
       effort: null,
       contextTokens: null,
+      contextWindow: null,
       transcriptPresent,
       interruptedAt,
     };
@@ -586,6 +598,7 @@ export class SessionProbe {
     mode: string | null;
     effort: EffortFact | null;
     contextTokens: number | null;
+    contextWindow: number | null;
   } {
     const path = this.pathOf(sessionId);
     return this.latchedFrom(sessionId, path ? this.factsOf(sessionId) : null);
@@ -599,6 +612,7 @@ export class SessionProbe {
     mode: string | null;
     effort: EffortFact | null;
     contextTokens: number | null;
+    contextWindow: number | null;
   } {
     const f = facts ?? NO_FACTS;
     const prev = this.known.get(sessionId);
@@ -608,13 +622,15 @@ export class SessionProbe {
       effort: f.effort ?? prev?.effort ?? null,
       // 上下文占用跟着转录走（每轮 assistant 记录刷新）：读到新值即替换，读空沿用。
       contextTokens: f.contextTokens ?? prev?.contextTokens ?? null,
+      contextWindow: f.contextWindow ?? prev?.contextWindow ?? null,
     };
     if (
       !prev ||
       prev.model !== next.model ||
       prev.mode !== next.mode ||
       prev.effort !== next.effort ||
-      prev.contextTokens !== next.contextTokens
+      prev.contextTokens !== next.contextTokens ||
+      prev.contextWindow !== next.contextWindow
     ) {
       this.known.set(sessionId, next);
     }
@@ -740,6 +756,7 @@ export class SessionProbe {
       mode: tail === null ? null : probe?.modeAt?.(tail) ?? null,
       effort: tail === null ? null : probe?.effortAt?.(tail) ?? null,
       contextTokens: tail === null ? null : probe?.contextTokensAt?.(tail) ?? null,
+      contextWindow: tail === null ? null : probe?.contextWindowAt?.(tail) ?? null,
       lastAssistant: tail === null ? null : probe?.lastAssistantOutputAt?.(tail) ?? null,
     };
   }

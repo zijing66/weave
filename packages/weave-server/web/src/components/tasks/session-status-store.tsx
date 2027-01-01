@@ -321,7 +321,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
   /** 重字段缓存（模型/模式/档位/上下文）：light 列表不查转录，打开会话时按需
    *  单行补拉后记下，后续 light 刷新用它垫底，避免控制面读数闪空。 */
   const heavyCache = useRef(
-    new Map<string, Pick<SessionRow, 'model' | 'modelAlias' | 'mode' | 'effort' | 'contextTokens'>>(),
+    new Map<string, Pick<SessionRow, 'model' | 'modelAlias' | 'mode' | 'effort' | 'contextTokens' | 'contextWindow'>>(),
   );
   const applyHeavy = useCallback((rows: SessionRow[]): SessionRow[] => {
     const cache = heavyCache.current;
@@ -335,6 +335,7 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         mode: row.mode ?? h.mode ?? null,
         effort: row.effort ?? h.effort ?? null,
         contextTokens: row.contextTokens ?? h.contextTokens ?? null,
+        contextWindow: row.contextWindow ?? h.contextWindow ?? null,
       };
     });
   }, []);
@@ -352,10 +353,14 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
           mode: row.mode ?? null,
           effort: row.effort ?? null,
           contextTokens: row.contextTokens ?? null,
+          contextWindow: row.contextWindow ?? null,
         });
       }
       const nextCatalog = r.modelCatalog ?? {};
-      setModelCatalog((prev) => (sameCatalog(prev, nextCatalog) ? prev : nextCatalog));
+      setModelCatalog((prev) => {
+        const merged = { ...prev, ...nextCatalog };
+        return sameCatalog(prev, merged) ? prev : merged;
+      });
       setSessions((prev) => {
         const byId = new Map(r.sessions.map((s) => [s.sessionId, s]));
         // pane 窗没有全量账（窄窗只拉自己那条）：null 账直接以补丁行起账，
@@ -448,7 +453,10 @@ export function SessionStatusProvider({ children }: { children: ReactNode }) {
         JSON.stringify(prev) === JSON.stringify(nextArchivedByProject) ? prev : nextArchivedByProject,
       );
       archivedByProjectRef.current = nextArchivedByProject;
-      setModelCatalog((prev) => (sameCatalog(prev, full.modelCatalog ?? {}) ? prev : full.modelCatalog ?? {}));
+      setModelCatalog((prev) => {
+        const merged = { ...prev, ...(full.modelCatalog ?? {}) };
+        return sameCatalog(prev, merged) ? prev : merged;
+      });
       // 对话 IndexedDB 缓存的全量清理（幂等，getAll + 批量 delete）：全量会话账
       // 到手的那拍——不活跃超 24h 的会话整批清，列表里没有的（已删）同批。
       // 全库扫描较重，节流到一分钟一次（全量重拉可能 15s 一拍）。

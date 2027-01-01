@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { z } from 'zod';
-import { HARNESS_SESSION_CONTROL, isHarness, type Harness } from '@weavecode/core';
+import { HARNESS_KEYS, HARNESS_SESSION_CONTROL, isHarness, type Harness } from '@weavecode/core';
 import { aliasOfModel, modelAliasTargets, pidAliveOf, type ModelAliasTarget } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../server.js';
 import { readJson, sendJson } from '../http.js';
@@ -243,11 +243,12 @@ export async function handleSessionRoutes(
     // （web startupEntries）。发送链照旧经 unboundInstanceOf 认 instanceId。
     // 模型别名 → 真名（claude 的 `ANTHROPIC_DEFAULT_<别名>_MODEL` 约定）：下拉要两个
     // 都摆，转录里照会的真名也得认回别名那档。按 harness 分面，各问各的词表。
+    // 每次响应都下发全量 harness 目录（`?ids=` 单行补拉也完整）：前端按 harness
+    // 取词表，局部响应缺键会把别家会话的下拉词表冲掉。
     const catalog: Record<string, ModelAliasTarget[]> = {};
-    for (const s of sessions) {
-      const key = s.harness ?? '';
-      if (key in catalog) continue;
-      catalog[key] = modelAliasTargets(HARNESS_SESSION_CONTROL[s.harness as Harness]?.modelNames ?? []);
+    for (const h of HARNESS_KEYS) {
+      const names = HARNESS_SESSION_CONTROL[h]?.modelNames ?? [];
+      catalog[h] = names.length > 0 ? modelAliasTargets(names) : [];
     }
     // 宿主侧当前生效名（titles 面，claude = 注册表落盘名）：`#` 引用序列化成
     // `#<名>` 收件人标注、宿主 SendMessage 按名字寻址——pending 改名宿主还没消费，
@@ -380,6 +381,9 @@ export async function handleSessionRoutes(
           // 上下文窗口占用（转录最后一条 assistant 的 usage 四项之和，「上一轮完成
           // 时」）：对话页摆当前上下文读数用；没跑过一轮 / 没转录 = null。
           contextTokens: light ? null : (snap?.contextTokens ?? null),
+          // 宿主报的上下文窗口大小（如 codex token_count 的 model_context_window）；
+          // null = 宿主没报，前端按模型名档位推。
+          contextWindow: light ? null : (snap?.contextWindow ?? null),
           // 转录还在不在（与 `claude --resume` 认的那份文件对齐）：false = 接不回来了，
           // 行内给提示、「打开」禁用；null = 判不动（该 harness 没有转录概念，或这个
           // 会话还没跑过——刚建的会话转录文件尚未写入，没内容不等于丢过）。

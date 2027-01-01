@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRuntimeRegistry } from '@weavecode/harness';
+import { HARNESS_KEYS } from '@weavecode/core';
 import { openDatabase } from '../db/db.js';
 import { ProjectRepository } from '../repositories/projects.js';
 import { HookEventRepository } from '../repositories/hook-events.js';
@@ -302,6 +303,13 @@ describe('POST /sessions/:id/open-terminal', () => {
     expect(light.effort).toBeNull();
     expect(light.contextTokens).toBeNull();
     expect(light.transcriptPresent).toBe(true);
+  });
+
+  it('GET /sessions?ids= 单行补拉仍下发全量 harness modelCatalog（不按返回会话截断）', async () => {
+    const res = await fetch(`http://127.0.0.1:${port}/sessions?ids=sess-heavy`);
+    const body = (await res.json()) as { modelCatalog: Record<string, unknown> };
+    expect(Object.keys(body.modelCatalog).sort()).toEqual([...HARNESS_KEYS].sort());
+    expect(Array.isArray(body.modelCatalog['claude'])).toBe(true);
   });
 
   it('returns 404 for an unknown session', async () => {

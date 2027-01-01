@@ -35,6 +35,7 @@ export function StatuslineBar({
   effort,
   contextTokens,
   contextPercent,
+  contextWindow,
   inset,
 }: {
   projectId: number;
@@ -49,6 +50,8 @@ export function StatuslineBar({
   contextTokens: number | null;
   /** 同一读数按窗口档位（200k/1M）折成的百分比：`context` 块的 `percent` 与 `bar`。 */
   contextPercent: number | null;
+  /** 宿主报的上下文窗口大小；缺省按模型真名档位推。 */
+  contextWindow?: number | null;
   /** 嵌在对话壳内（Web 终端覆盖层的裁切边界 = 本条所在壳）：不吃面板负边距，
    *  溢出会被壳裁掉半行。 */
   inset?: boolean;
@@ -96,7 +99,7 @@ export function StatuslineBar({
   // percent/bar 由调用方给的百分比现算——宿主 stdin 的 context_window weave 拿不到，
   // 这三样是同一事实的可靠替代（humanize 与生成脚本同形：M 留一位、k 去 .0）。
   if (contextTokens != null && contextPercent != null) {
-    const total = contextWindowOf(model);
+    const total = contextWindowOf(model, contextWindow);
     tokens.context = {
       used: humanizeTokens(contextTokens) ?? '',
       total: humanizeTokens(total) ?? '',

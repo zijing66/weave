@@ -85,6 +85,8 @@ export interface SessionRow {
   /** 上下文窗口占用（token 数，转录最后一条 assistant 的 usage 四项之和）：
    *  「上一轮完成时」的最后已知；没跑过一轮 / 没转录 = null。 */
   contextTokens?: number | null;
+  /** 宿主报的上下文窗口大小（token 数）；null/old daemon 不带 = 按模型名档位推。 */
+  contextWindow?: number | null;
   /** 自动移除时刻（= lastSeenAt + 无操作保留窗；服务端 listWithCounts 派生，全会话
    *  统一）。服务端 SessionSweeper 过期即清，行内渲染剩余存活倒计时 tag。 */
   autoDeleteAt?: string | null;

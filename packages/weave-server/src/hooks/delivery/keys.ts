@@ -127,10 +127,31 @@ export function effortLevelsOf(
   hookEvents: Pick<HookEventRepository, 'listBySession'>,
   sessionId: string,
   unboundHarness: Harness | null = null,
-): string[] {
+): readonly string[] {
+  const harness = effortHarnessOf(hookEvents, sessionId, unboundHarness);
+  return harness ? (HARNESS_SESSION_CONTROL[harness]?.effortLevels ?? []) : [];
+}
+
+/** 档位切换命令：按 harness 的 `effortCommandTemplate` 替换 `{level}`，缺省 `/effort <档位>`。 */
+export function effortCommandFor(
+  hookEvents: Pick<HookEventRepository, 'listBySession'>,
+  sessionId: string,
+  unboundHarness: Harness | null,
+  level: string,
+): string {
+  const harness = effortHarnessOf(hookEvents, sessionId, unboundHarness);
+  const template = harness ? HARNESS_SESSION_CONTROL[harness]?.effortCommandTemplate : undefined;
+  return template ? template.replace('{level}', level) : effortCommand(level);
+}
+
+function effortHarnessOf(
+  hookEvents: Pick<HookEventRepository, 'listBySession'>,
+  sessionId: string,
+  unboundHarness: Harness | null,
+): Harness | null {
   const latest = hookEvents.listBySession(sessionId, 1);
   const src = latest[latest.length - 1]?.source ?? unboundHarness;
-  return isHarness(src) ? (HARNESS_SESSION_CONTROL[src]?.effortLevels ?? []) : [];
+  return isHarness(src) ? src : null;
 }
 
 /** 旁路会话面（claude = `/btw`）现取：判不出 harness / 面缺席 = null。 */

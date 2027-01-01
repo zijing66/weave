@@ -55,7 +55,7 @@ export function isCompactionEnd(
 
 /**
  * 模式按钮的文字色：按词表**位次**取色，不硬编码模式名——加模式自动落进下一位。
- * 词表末位（bypassPermissions）天然落在警示红；词表外的模式名认不出 → null。
+ * bypassPermissions 落在警示红；词表外的模式名认不出 → null。
  */
 const MODE_TINTS = ['#cbd5e1', '#38bdf8', '#a78bfa', '#2dd4bf', '#fbbf24', '#f87171'];
 
@@ -63,6 +63,15 @@ export function modeTintOf(modeNames: readonly string[], mode: string | null): s
   if (!mode) return null;
   const i = modeNames.indexOf(mode);
   return i >= 0 ? MODE_TINTS[i % MODE_TINTS.length] : null;
+}
+
+/** 模式展示名（原始 permission_mode → 宿主界面文案；缺省原值）。 */
+export function modeLabelOf(
+  control: Pick<HarnessSessionControl, 'modeLabels'> | null | undefined,
+  mode: string | null,
+): string | null {
+  if (!mode) return null;
+  return control?.modeLabels?.[mode] ?? mode;
 }
 
 /** 当前模型可用的档位子集（模型×档位关联，未知模型 = 全梯子）。 */

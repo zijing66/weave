@@ -41,7 +41,7 @@ export function headBarsOf(
   const row = latestSessionOf(role.projectId, data.sessionById);
   const hp =
     row?.contextTokens != null && Number.isFinite(row.contextTokens) && row.contextTokens > 0
-      ? Math.max(0, Math.min(1, 1 - row.contextTokens / contextWindowOf(row.model)))
+      ? Math.max(0, Math.min(1, 1 - row.contextTokens / contextWindowOf(row.model, row.contextWindow)))
       : null;
   const status = row ? (data.statuses.get(row.sessionId) ?? 'open') : 'open';
   const turnAge = row ? now - Date.parse(row.lastSeenAt) : Infinity;

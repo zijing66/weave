@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type HarnessDescriptor } from '@/lib/api';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import type { ModelAliasTarget } from '@weavecode/harness';
-import { effortLevelsForModelOf, modeTintOf } from '@/lib/harness-catalog-core';
+import { effortLevelsForModelOf, modeLabelOf, modeTintOf } from '@/lib/harness-catalog-core';
 import { modelDisplayOf } from './session-list-model';
 import type { TFunc } from '@/i18n/t';
 
@@ -14,8 +14,13 @@ function humanizeTokens(n: number | null | undefined): string | null {
   return String(Math.round(n));
 }
 
-/** 上下文窗口大小（tokens）：模型真名带 `[1M]` 标注 = 1M 档，否则 200k 档。 */
-export function contextWindowOf(model: string | null | undefined): number {
+/** 上下文窗口大小（tokens）：宿主报的窗口优先（如 codex），缺省按模型真名
+ *  `[1M]` 标注分 200k/1M 两档。 */
+export function contextWindowOf(
+  model: string | null | undefined,
+  explicit?: number | null,
+): number {
+  if (explicit != null && Number.isFinite(explicit) && explicit > 0) return explicit;
   return /\[1m\]/i.test(model ?? '') ? 1_000_000 : 200_000;
 }
 
@@ -32,6 +37,7 @@ interface SessionRowLike {
   modelAlias?: string | null;
   effort?: string | null;
   contextTokens?: number | null;
+  contextWindow?: number | null;
   title?: string | null;
   /** 会话 worktree（B5 最小切片）：隔离域 + 并回状态；不隔离 = null/undefined。 */
   worktree?: {
@@ -64,7 +70,8 @@ const { harness, sessionControl } = descriptor;
 const modeNames = sessionControl.modeNames;
 const modelNames = sessionControl.modelNames;
 const modelTargets = modelCatalog[harness] ?? [];
-const currentMode = sessionRow?.mode ?? null;
+const rawMode = sessionRow?.mode ?? null;
+const currentMode = modeLabelOf(sessionControl, rawMode);
 const currentModel = sessionRow?.model ?? null;
 /** 档位全梯子（展示）与当前模型可用的子集（模型×档位关联，未知模型 = 全梯子）：滑条按子集置灰。 */
 const effortLevels = sessionControl.effortLevels;
@@ -73,19 +80,19 @@ const availableEffortLevels = effortLevelsForModelOf(sessionControl, currentMode
 const contextLabel = humanizeTokens(sessionRow?.contextTokens ?? null);
 /** 刚打出 Shift+Tab、新模式还没被任何事件回报：记下切换前的值，变了即收。 */
 const [modePending, setModePending] = useState<string | null>(null);
-const modeTint = modePending !== null ? null : modeTintOf(modeNames, currentMode);
+const modeTint = modePending !== null ? null : modeTintOf(modeNames, rawMode);
 useEffect(() => {
   if (modePending === null) return;
-  if (currentMode !== modePending) {
+  if (rawMode !== modePending) {
     setModePending(null);
     return;
   }
   const timer = window.setTimeout(() => setModePending(null), MODE_PENDING_MS);
   return () => window.clearTimeout(timer);
-}, [modePending, currentMode]);
+}, [modePending, rawMode]);
 
 const cycleMode = (): void => {
-  const before = currentMode ?? '';
+  const before = rawMode ?? '';
   void fb.run(
     `cycleMode:${sessionId}`,
     async () => {
@@ -146,7 +153,7 @@ const modelDisplay = modelDisplayOf(sessionRow, modelTargets);
   /** 上下文窗口大小（tokens）：模型真名带 `[1M]` 标注 = 1M 档，否则 200k 档——
    *  与 harness 侧 `bareModelName` 剥的是同一个约定（claude 只有这两档窗口）。
    *  宿主 statusline 的 `total` 只活在渲染脚本 stdin 里，weave 拿不到，只能推。 */
-  const contextWindowTokens = contextWindowOf(modelDisplay);
+  const contextWindowTokens = contextWindowOf(modelDisplay, sessionRow?.contextWindow);
   /** 上一轮完成时的占用百分比（进度条与底条 context 块共用）；没读过一轮 = null。 */
   const contextPercent =
     sessionRow?.contextTokens != null && Number.isFinite(sessionRow.contextTokens)

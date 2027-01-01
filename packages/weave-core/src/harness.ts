@@ -380,11 +380,14 @@ export const HARNESS_COMPACTION = {
 /** 会话控制面的条目形状（执行模式切换 / 模型切换）——差异是 harness 知识。 */
 export interface HarnessSessionControl {
   /**
-   * 执行模式取值词表（宿主自己的名字，展示原样）。空 = 该 harness 无执行模式
-   * 概念、没有切换这回事。**切换是一记键，不按这张表轮转**——宿主自己算下一个
-   * 模式（实测还会被计划提案、auto 闸插手），故表只供识别与展示。
+   * 执行模式取值词表（宿主自己的名字，展示原样；个别 harness 的界面显示名
+   * 与 permission_mode 原值不同时由 modeLabels 映射）。空 = 该 harness 无执行
+   * 模式概念、没有切换这回事。**切换是一记键，不按这张表轮转**——宿主自己算
+   * 下一个模式（实测还会被计划提案、auto 闸插手），故表只供识别与展示。
    */
   modeNames: readonly string[];
+  /** 模式展示名（permission_mode 原值 → 宿主界面显示名）；缺省展示原值。 */
+  modeLabels?: Readonly<Record<string, string>>;
   /**
    * 模型名候选（宿主**别名**，如 claude 的 default/opus/sonnet/haiku/fable）。
    * 只收稳定别名——网关会增删的具体模型 ID 不进表，由用户按 `/model <名字>` 自填
@@ -403,6 +406,8 @@ export interface HarnessSessionControl {
    * 各模型的支持档位不同，宿主自己降档并回报，表只给全梯子供白名单与展示。
    */
   effortLevels: readonly string[];
+  /** 档位切换命令模板（`{level}` 占位）；缺省 = `/effort {level}`（codex 走 `/model --reasoning={level}`）。 */
+  effortCommandTemplate?: string;
   /**
    * 模型×档位关联：基模型名前缀 → 该模型可用的档位子集（effortLevels 的子集，
    * 保持全梯子顺序）。最长的命中前缀生效；都不命中 = 全梯子可用（未知模型不
@@ -433,19 +438,32 @@ export function effortLevelsForModel(
 }
 
 /**
- * 会话控制面表——「怎么切执行模式 / 模型」按 harness 声明（web 经
- * tasks/lifecycle.ts 常量镜像）；键序与命令形态不在本表（那是服务端投递键序的
- * 事，见 message-deliverer，同 ESC 先例）。全空 = 该 harness 无此概念。
+ * 会话控制面表——「怎么切执行模式 / 模型 / 档位」按 harness 声明（web 经
+ * tasks/lifecycle.ts 常量镜像）；键序不在本表（服务端投递键序的事，见
+ * message-deliverer，同 ESC 先例），档位命令形态可经 effortCommandTemplate 覆盖。
+ * 全空 = 该 harness 无此概念。
  */
-export const HARNESS_SESSION_CONTROL = {
+export const HARNESS_SESSION_CONTROL: Record<Harness, HarnessSessionControl> = {
   claude: {
-    modeNames: ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions'],
+    modeNames: ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions', 'manual'],
     modelNames: ['default', 'opus', 'sonnet', 'haiku', 'fable'],
     modelFactEvents: ['PostModelSwitch', 'SessionStart'],
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
-  /** Codex 待调研；空值占位，类型完整。 */
-  codex: { modeNames: [], modelNames: [], modelFactEvents: [], effortLevels: [] },
+  /**
+   * codex：modeNames 取 hook schema 的 permission_mode 词表（当前实现只发
+   * default / bypassPermissions）；Codex TUI 把 Never/全权限档显示为 YOLO mode。
+   * modelNames 留空按 `/model <名>` 自填口径（网关模型 ID 动态）；档位词表取
+   * 二进制 ReasoningEffort 枚举，切换走 `/model --reasoning=<level>`（0.174 实测）。
+   */
+  codex: {
+    modeNames: ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
+    modeLabels: { bypassPermissions: 'YOLO' },
+    modelNames: [],
+    modelFactEvents: [],
+    effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    effortCommandTemplate: '/model --reasoning={level}',
+  },
   /**
    * agy：`--mode accept-edits|auto|plan` 与 `/model` `/effort` 均为一等命令
    * （changelog 实证）。modeNames 缺 default（agy 的默认 auto 由宿主自己管，
@@ -468,7 +486,7 @@ export const HARNESS_SESSION_CONTROL = {
       { prefix: 'gemini-4-hydrogen', levels: ['low', 'medium', 'high'] },
     ],
   },
-} satisfies Record<Harness, HarnessSessionControl>;
+};
 
 /**
  * weave 自动化动作类型词表（G6 自动化命名铁则，RPG 稿 §八）：weave 自动起的

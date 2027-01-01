@@ -19,7 +19,7 @@ import {
   ESC_KITTY,
   MODEL_NAME,
   SHIFT_TAB,
-  effortCommand,
+  effortCommandFor,
   effortLevelsOf,
   modelCommand,
   sessionKeysTarget as locateKeysTarget,
@@ -278,17 +278,17 @@ export class SessionControls {
     const trimmed = level.trim();
     const target = await this.sessionKeysTarget(sessionId);
     if (!target.ok) return target;
-    const levels = effortLevelsOf(
-      this.config.hookEvents,
-      sessionId,
-      this.config.unboundInstanceOf?.(sessionId)?.harness ?? null,
-    );
+    const unboundHarness = this.config.unboundInstanceOf?.(sessionId)?.harness ?? null;
+    const levels = effortLevelsOf(this.config.hookEvents, sessionId, unboundHarness);
     if (!levels.includes(trimmed)) {
       return { ok: false, status: 400, error: `思考强度档位不合法（可选：${levels.join(' / ') || '无'}）` };
     }
     const confirmExpected = this.effortConfirmExpected(sessionId, trimmed);
     try {
-      await target.terminal.sendText(target.paneId, effortCommand(trimmed));
+      await target.terminal.sendText(
+        target.paneId,
+        effortCommandFor(this.config.hookEvents, sessionId, unboundHarness, trimmed),
+      );
     } catch (err) {
       return { ok: false, status: 409, error: err instanceof Error ? err.message : String(err) };
     }

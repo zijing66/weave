@@ -5,10 +5,31 @@
  * "reason":"interrupted",…}}`）。与 claude 的 `[Request interrupted by user]`
  * 标记同职——「停没停」的文件证据；格式两套各写各的（claude 见
  * `claude/transcript.ts`），server 只读不解析。
+ *
+ * 模型 / 推理档位 / 上下文窗口同样从 rollout 行取（`turn_context`、
+ * `thread_settings_applied`、`task_started`、`token_count`）；每个函数只认自己
+ * 那几行，不认识的行直接跳过。
  */
 
 import type { TranscriptProbeSurface } from '../driver.js';
 import { conversationTextOfLine } from './event-source.js';
+import { usageOfLine } from './usage.js';
+
+const rec = (v: unknown): Record<string, unknown> =>
+  v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+
+const nonEmptyStr = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() ? v.trim() : null;
+
+function parseLine(line: string): Record<string, unknown> | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+}
 
 /** rollout 尾部文本里最后一条中断记录的时刻（ms）；没有/解析不出 → null。 */
 export function codexInterruptMarkerAt(tail: string): number | null {
@@ -33,10 +54,99 @@ export function codexInterruptMarkerAt(tail: string): number | null {
   return newest;
 }
 
-/** 转录探测面：codex 目前只认中断标记，其余事实缺席。 */
+/** rollout 最后照会的模型名（turn_context / thread_settings_applied 优先，session_meta 兜底）。 */
+export function codexModelAt(tail: string): string | null {
+  let newest: string | null = null;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('"model"')) continue;
+    const entry = parseLine(line);
+    if (!entry) continue;
+    const payload = rec(entry.payload);
+    let model: unknown;
+    if (entry.type === 'turn_context') {
+      model = payload.model ?? rec(rec(payload.collaboration_mode).settings).model;
+    } else if (entry.type === 'event_msg' && payload.type === 'thread_settings_applied') {
+      const settings = rec(payload.thread_settings);
+      model = settings.model ?? rec(rec(settings.collaboration_mode).settings).model;
+    } else if (entry.type === 'session_meta') {
+      model = rec(rec(payload.base_instructions).provenance).model ?? payload.model;
+    } else {
+      continue;
+    }
+    const name = nonEmptyStr(model);
+    if (name) newest = name;
+  }
+  return newest;
+}
+
+/** rollout 最后照会的推理档位与时刻。 */
+export function codexEffortAt(tail: string): { level: string; at: string | null } | null {
+  let newest: { level: string; at: string | null } | null = null;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('reasoning_effort') && !line.includes('"effort"')) continue;
+    const entry = parseLine(line);
+    if (!entry) continue;
+    const payload = rec(entry.payload);
+    let level: unknown;
+    if (entry.type === 'turn_context') {
+      level =
+        payload.effort ??
+        payload.reasoning_effort ??
+        rec(rec(payload.collaboration_mode).settings).reasoning_effort;
+    } else if (entry.type === 'event_msg' && payload.type === 'thread_settings_applied') {
+      const settings = rec(payload.thread_settings);
+      level =
+        settings.reasoning_effort ??
+        settings.effort ??
+        rec(rec(settings.collaboration_mode).settings).reasoning_effort;
+    } else {
+      continue;
+    }
+    const value = nonEmptyStr(level);
+    if (value) {
+      newest = { level: value, at: typeof entry.timestamp === 'string' ? entry.timestamp : null };
+    }
+  }
+  return newest;
+}
+
+/** rollout 最后一条 token_count 的上下文占用（last_token_usage.input + output）。 */
+export function codexContextTokensAt(tail: string): number | null {
+  let latest: number | null = null;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('"token_count"')) continue;
+    const turn = usageOfLine(line);
+    if (turn && turn.contextTokens != null && turn.contextTokens > 0) latest = turn.contextTokens;
+  }
+  return latest;
+}
+
+/** rollout 最后照会的上下文窗口大小（token_count / task_started 的 model_context_window）。 */
+export function codexContextWindowAt(tail: string): number | null {
+  let latest: number | null = null;
+  for (const line of tail.split('\n')) {
+    if (!line.includes('"model_context_window"')) continue;
+    const entry = parseLine(line);
+    if (!entry) continue;
+    const payload = rec(entry.payload);
+    if (entry.type !== 'event_msg') continue;
+    let value: unknown;
+    if (payload.type === 'token_count') value = rec(payload.info).model_context_window;
+    else if (payload.type === 'task_started') value = payload.model_context_window;
+    else continue;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) latest = value;
+  }
+  return latest;
+}
+
+/** 转录探测面。 */
 export const CODEX_TRANSCRIPT_PROBE: TranscriptProbeSurface = {
   harness: 'codex',
   interruptMarkerAt: codexInterruptMarkerAt,
+  modelAt: codexModelAt,
+  effortAt: codexEffortAt,
+  contextTokensAt: codexContextTokensAt,
+  contextWindowAt: codexContextWindowAt,
   conversationTextOfLine,
   conversationLineFilter: () =>
     '(?=^.{0,500}?"type":"event_msg")(?=.*"(?:user_message|UserMessage|AgentMessage|agent_message)")',

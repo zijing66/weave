@@ -450,6 +450,7 @@ export function ConvPanelMain({
         effort={controlsRow?.effort ?? null}
         contextTokens={controlsRow?.contextTokens ?? null}
         contextPercent={contextPercent}
+        contextWindow={controlsRow?.contextWindow ?? null}
         inset={embedded}
       />
     </>

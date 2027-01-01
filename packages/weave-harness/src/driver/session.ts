@@ -92,6 +92,7 @@ export interface TranscriptProbeSurface {
   modeAt?(tail: string): string | null;
   effortAt?(tail: string): { level: string; at: string | null } | null;
   contextTokensAt?(tail: string): number | null;
+  contextWindowAt?(tail: string): number | null;
   lastAssistantOutputAt?(tail: string): { at: string; outputTokens: number } | null;
   /** 从事件原始载荷的模型字段析出档位（agy：模型 slug 尾段）；缺省 = 无兜底。 */
   effortFromModelName?(model: unknown): string | null;

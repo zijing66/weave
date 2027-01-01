@@ -183,30 +183,46 @@ export async function handleHarnessSetupRoutes(
     });
 
     // ③ 默认权限（可选增强，面缺席 = 不出步）：档位词表随步下发（嵌套 permissions
-    // 段，与 gateway 段同形），state 按反向识别判（已配档 = ok，未配 = pending）。
-    // 项目视图且面支持项目级覆盖 → 读项目档（项目覆盖优先）；否则读全局档（只读展示）。
+    // 段，与 gateway 段同形）。项目视图且面支持项目级覆盖时，项目档未配 = 继承
+    // 全局档（有效配置就是全局档），按已完成算；项目档读失败才 pending。
     if (surface?.permissions) {
-      const permFile = surface.permissions.projectFile != null && projectCtx != null
-        ? surface.permissions.projectFile
-        : surface.permissions.file;
-      const permCtx = permFile === surface.permissions.file
-        ? { projectPath: null, homedir: os.homedir() }
-        : { projectPath: projectCtx!.projectPath, homedir: os.homedir() };
+      const hasProjectOverride = surface.permissions.projectFile != null && projectCtx != null;
+      const permFile = hasProjectOverride ? surface.permissions.projectFile! : surface.permissions.file;
+      const permCtx = hasProjectOverride
+        ? { projectPath: projectCtx!.projectPath, homedir: os.homedir() }
+        : { projectPath: null, homedir: os.homedir() };
       let permCurrent: string | null = null;
+      let globalCurrent: string | null = null;
+      let projectReadable = true;
       try {
         permCurrent = surface.permissions.current(await surface.read(permFile, permCtx));
       } catch {
-        permCurrent = null;
+        projectReadable = false;
       }
+      if (hasProjectOverride) {
+        try {
+          globalCurrent = surface.permissions.current(
+            await surface.read(surface.permissions.file, { projectPath: null, homedir: os.homedir() }),
+          );
+        } catch {
+          globalCurrent = null;
+        }
+      } else {
+        globalCurrent = permCurrent;
+      }
+      const inherited = hasProjectOverride && projectReadable && permCurrent == null;
+      const state = projectReadable && (permCurrent != null || inherited) ? 'ok' : 'pending';
       steps.push({
         id: 'permissions',
-        state: permCurrent != null ? 'ok' : 'pending',
+        state,
         optional: true,
         permissions: {
-          state: permCurrent != null ? 'ok' : 'pending',
+          state,
           optional: true,
           file: permFile,
           projectFile: surface.permissions.projectFile ?? null,
+          inherited,
+          globalCurrent,
           modes: surface.permissions.modes,
           recommended: surface.permissions.recommended,
           current: permCurrent,

@@ -179,6 +179,10 @@ export interface SetupStep {
     file: ConfigFileId;
     /** 支持项目级覆盖的档位（null = 该 harness 权限为全局配置，项目视图只读）。 */
     projectFile: ConfigFileId | null;
+    /** 项目档未设，继承全局档（项目视图按已完成）。 */
+    inherited?: boolean;
+    /** 全局档现值（项目视图继承时展示；null = 全局也未配 / 对不上词表）。 */
+    globalCurrent?: string | null;
     /** 档位词表（label/description 英文原文，web 只渲染）。 */
     modes: { id: string; label: string; description?: string }[];
     recommended: string;

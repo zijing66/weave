@@ -102,6 +102,16 @@ export function PermissionForm({
       <p className="text-10 leading-relaxed text-neutral-600">
         {projectView ? t('cfg.setup.permissionsHintProject') : t('cfg.setup.permissionsHint')}
       </p>
+      {projectView && perms.inherited && (
+        <p className="text-10 text-neutral-500">
+          {perms.globalCurrent != null
+            ? t('cfg.setup.permissionsInherited', {
+                mode:
+                  perms.modes.find((m) => m.id === perms.globalCurrent)?.label ?? perms.globalCurrent,
+              })
+            : t('cfg.setup.permissionsInheritedUnset')}
+        </p>
+      )}
       {/* 全局配置面（项目视图且不支持项目级）：只读展示全局态，操作去全局视图 */}
       {globalOnly && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-edge/[0.06] bg-neutral-900/40 px-2 py-1.5">

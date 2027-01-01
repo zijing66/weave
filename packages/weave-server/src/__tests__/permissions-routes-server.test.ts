@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Server } from 'node:http';
@@ -16,6 +16,7 @@ import type { ProjectOpener } from '../daemon/opener.js';
  */
 describe('POST /harness-config/permissions + setup-steps 权限步', () => {
   let db: DatabaseSync;
+  let projects: ProjectRepository;
   let server: Server;
   let port: number;
   let dataDir: string;
@@ -38,7 +39,7 @@ describe('POST /harness-config/permissions + setup-steps 权限步', () => {
 
   beforeAll(async () => {
     db = openDatabase(':memory:');
-    const projects = new ProjectRepository(db);
+    projects = new ProjectRepository(db);
     dataDir = await mkdtemp(path.join(tmpdir(), 'weave-perm-data-'));
     prevDataDir = process.env.WEAVE_DATA_DIR;
     process.env.WEAVE_DATA_DIR = dataDir;
@@ -110,6 +111,57 @@ describe('POST /harness-config/permissions + setup-steps 权限步', () => {
 
     const bad = await post('codex', { mode: 'nope', confirm: true });
     expect(bad.status).toBe(400);
+  });
+
+  it('项目视图：未设项目覆盖 = 继承全局档（已完成），项目覆盖与清除可按档切换', async () => {
+    const projectPath = path.join(dataDir, 'perm-project');
+    await mkdir(projectPath, { recursive: true });
+    const projectId = projects.register({ path: projectPath, name: 'perm-project', token: 't', source: 'init' }).id;
+    const fetchSteps = async () => {
+      const res = await fetch(`http://127.0.0.1:${port}/harness-setup-steps?harness=codex&projectId=${projectId}`);
+      const body = (await res.json()) as {
+        steps: Array<{
+          id: string;
+          state: string;
+          permissions?: {
+            state: string;
+            inherited?: boolean;
+            globalCurrent?: string | null;
+            current: string | null;
+          } | null;
+        }>;
+      };
+      return body.steps.find((s) => s.id === 'permissions')!;
+    };
+
+    const inherited = await fetchSteps();
+    expect(inherited.state).toBe('ok');
+    expect(inherited.permissions).toMatchObject({
+      state: 'ok',
+      inherited: true,
+      globalCurrent: 'fullAccess',
+      current: null,
+    });
+
+    const setProject = await post('codex', { projectId, mode: 'readOnly', confirm: true });
+    expect(setProject.status).toBe(200);
+    const overridden = await fetchSteps();
+    expect(overridden.state).toBe('ok');
+    expect(overridden.permissions).toMatchObject({
+      inherited: false,
+      globalCurrent: 'fullAccess',
+      current: 'readOnly',
+    });
+
+    const resetProject = await post('codex', { projectId, action: 'reset', confirm: true });
+    expect(resetProject.status).toBe(200);
+    const backToInherit = await fetchSteps();
+    expect(backToInherit.state).toBe('ok');
+    expect(backToInherit.permissions).toMatchObject({
+      inherited: true,
+      globalCurrent: 'fullAccess',
+      current: null,
+    });
   });
 
   it('agy：toolPermission 落 settings.json；reset 清键回 pending', async () => {

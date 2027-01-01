@@ -218,7 +218,11 @@ export function ConvComposerControls({
           </div>
         )}
       </div>
-      {(modeNames.length > 0 || modelNames.length > 0) && (
+      {(modeNames.length > 0 ||
+        modelNames.length > 0 ||
+        modelValue !== '' ||
+        effortLevels.length > 0 ||
+        contextLabel !== null) && (
         <div className="ml-auto flex max-w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 max-lg:contents">
           {modeNames.length > 0 && (
             <button
@@ -257,7 +261,7 @@ export function ConvComposerControls({
               </Tooltip>
             </button>
           )}
-          {modelNames.length > 0 && (
+          {(modelNames.length > 0 || modelValue !== '') && (
             <div className="flex min-w-0 items-center gap-1">
               <span className="shrink-0 text-10 text-neutral-500">
                 {t('tasks.modelLabel')}
@@ -271,6 +275,7 @@ export function ConvComposerControls({
                   title={t('tasks.modelLastKnown')}
                   placeholder={t('tasks.modelUnknown')}
                   align="end"
+                  creatable={modelNames.length === 0}
                   className="max-w-[12rem] rounded border border-edge/[0.1] bg-neutral-950 py-0.5 font-mono text-11 max-lg:max-w-[7rem]"
                   options={[
                     ...modelOptions,

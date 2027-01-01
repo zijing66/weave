@@ -4383,6 +4383,17 @@ describe('MessageDeliverer 裁决表', () => {
       expect(sendText.mock.calls[1]).toEqual(['pane-1', '/effort low']);
     });
 
+    it('setEffort 走 harness 的 effortCommandTemplate（codex = `/model --reasoning=<档位>`）', async () => {
+      const { terminal, sendText } = paneFixture();
+      const deliverer = new MessageDeliverer(makeDeps({ terminal }));
+      pushEvent(SESSION_ID, 'Stop', 'codex');
+
+      await expect(deliverer.setEffort(SESSION_ID, 'high')).resolves.toEqual({ ok: true });
+      expect(sendText.mock.calls).toEqual([['pane-1', '/model --reasoning=high']]);
+      await expect(deliverer.setEffort(SESSION_ID, 'ultra')).resolves.toEqual({ ok: true });
+      expect(sendText.mock.calls[1]).toEqual(['pane-1', '/model --reasoning=ultra']);
+    });
+
     it('setEffort 落在未建档实例上（懒建档宿主首条消息前，零事件零库行）：harness 取实例账，词表照常', async () => {
       const sendKeys = vi.fn().mockResolvedValue(undefined);
       const sendText = vi.fn().mockResolvedValue(undefined);
