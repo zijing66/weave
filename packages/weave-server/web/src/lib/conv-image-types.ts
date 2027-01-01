@@ -23,6 +23,11 @@ export interface ConvImageEntry {
   failed?: boolean;
   /** 渲染块：正文里的引用行按序对应这里的 fragment 位图（有图就画图，无图回落占位行）。 */
   frags?: MermaidImage[];
+  /** markdown 图片原始 src → 位图；缺图时按 alt 文本回落。 */
+  mdImages?: Map<string, MermaidImage>;
+  /** 随附图片附件（上传件 id → 位图；按文件顺序画在正文后）。 */
+  imageAttachments?: { id: string; name: string }[];
+  attachmentImages?: MermaidImage[];
 }
 
 /** 逻辑像素（画布按 scale 倍率放大）。 */

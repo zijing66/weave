@@ -157,7 +157,11 @@ export function drawConversation(ctx: CanvasRenderingContext2D, layout: ConvImag
           ctx.fillRect(x0, by, QUOTE_BAR, blk.h);
         }
         if (blk.image) {
+          ctx.save();
+          roundRect(ctx, x0, by, blk.w, blk.h, 4);
+          ctx.clip();
           ctx.drawImage(blk.image.img, x0 + blk.pad, by + blk.pad, blk.image.w, blk.image.h);
+          ctx.restore();
           continue;
         }
         drawLines(ctx, blk.lines, x0, by + blk.pad);

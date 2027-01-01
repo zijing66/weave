@@ -119,6 +119,66 @@ function svgImage(svg: string): Promise<HTMLImageElement> {
   });
 }
 
+const MD_IMAGE_MAX_H = 900;
+
+function rasterImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image decode failed'));
+    img.src = src;
+  });
+}
+
+async function scaledImage(data: string): Promise<MermaidImage | null> {
+  try {
+    const img = await rasterImage(data);
+    const nw = img.naturalWidth || img.width || 1;
+    const nh = img.naturalHeight || img.height || 1;
+    const scale = Math.min(1, TEXT_MAX / nw, MD_IMAGE_MAX_H / nh);
+    return {
+      img,
+      w: Math.max(1, Math.round(nw * scale)),
+      h: Math.max(1, Math.round(nh * scale)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** markdown 图片 data URL → 排版可用的位图（按气泡内宽/高度上限缩放；解码失败跳过）。 */
+export async function prepareMarkdownImages(
+  entries: readonly ConvImageEntry[],
+  dataUrls: ReadonlyMap<string, string>,
+): Promise<void> {
+  const decoded = new Map<string, MermaidImage>();
+  for (const [src, data] of dataUrls) {
+    const image = await scaledImage(data);
+    if (image) decoded.set(src, image);
+  }
+  if (decoded.size === 0) return;
+  for (const entry of entries) entry.mdImages = decoded;
+}
+
+export async function prepareAttachmentImages(
+  entries: readonly ConvImageEntry[],
+  dataUrls: ReadonlyMap<string, string>,
+): Promise<void> {
+  const decoded = new Map<string, MermaidImage>();
+  for (const [id, data] of dataUrls) {
+    const image = await scaledImage(data);
+    if (image) decoded.set(id, image);
+  }
+  for (const entry of entries) {
+    const attachments = entry.imageAttachments ?? [];
+    if (attachments.length === 0) continue;
+    const images = attachments
+      .map((a) => decoded.get(a.id))
+      .filter((image): image is MermaidImage => image != null);
+    if (images.length > 0) entry.attachmentImages = images;
+  }
+}
+
 export async function renderConversationImage(
   entries: readonly ConvImageEntry[],
   opts: ConvImageOpts,

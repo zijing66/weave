@@ -19,4 +19,11 @@ describe('AssistantMarkdown', () => {
     );
     expect(html).toContain('src="/api/doc?p=%2Fa.png"');
   });
+
+  it('两位数有序列表留足左缩进，序号不溢出裁切', () => {
+    const text = Array.from({ length: 12 }, (_, i) => `${i + 1}. 条目`).join('\n');
+    const html = renderToString(<AssistantMarkdown text={text} />);
+    expect(html).toContain('<ol>');
+    expect(html).toContain('pl-9');
+  });
 });

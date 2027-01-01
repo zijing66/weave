@@ -9,6 +9,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { Overlay } from '@/components/ui/overlay';
 import type { ConvEntry } from './conv-model';
 import { isRemotePrompt, stripVisualizeRefs } from './conv-model';
+import { isImageUpload } from './attach';
 import { api, API_BASE } from '@/lib/api';
 import type { ConvImageEntry, ConvImageTag } from '@/lib/conv-image';
 import { collapseDiff, diffLines } from '@/lib/text-diff';
@@ -222,12 +223,16 @@ export const toImageEntries = (entries: readonly ConvEntry[], planLabel: string)
       if (e.role === 'user' && e.fromWeave === true) tags.push({ kind: 'weave', text: 'weave' });
       if (isRemotePrompt(e)) tags.push({ kind: 'name', text: e.fromName! });
       if (e.plan === true) tags.push({ kind: 'plan', text: planLabel });
+      const imageAttachments = (e.attachments ?? [])
+        .filter(isImageUpload)
+        .map((a) => ({ id: a.id, name: a.name }));
       return {
         role: e.role as ConvImageEntry['role'],
         at: e.at,
         // 渲染块引用行在分享图里是乱码，剥行保文（与 HTML 导出同口径）
         text: stripVisualizeRefs(e.text),
         ...(tags.length > 0 ? { tags } : {}),
+        ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
         ...(e.pipe !== undefined ? { viaWeave: true } : {}),
         ...(e.failed === true ? { failed: true } : {}),
       };

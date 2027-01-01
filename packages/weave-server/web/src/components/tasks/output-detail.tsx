@@ -54,8 +54,10 @@ function ArtifactPreview({
     retry: false,
   });
   const mdResolve = useMemo(() => {
-    const fileUrl = (path: string): string =>
-      `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(path)}`;
+    const fileUrl = (path: string): string => {
+      const params = new URLSearchParams({ path, artifact: artifact.artifactId });
+      return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/file?${params.toString()}`;
+    };
     return {
       image: (src: string): string => {
         const resolved = resolveDocRelative(artifact.path, src, { root: 'absolute' });
@@ -67,7 +69,7 @@ function ArtifactPreview({
         return { href: `${fileUrl(resolved.path)}${resolved.hash}` };
       },
     };
-  }, [artifact.path, sessionId]);
+  }, [artifact.artifactId, artifact.path, sessionId]);
   if (artifact.status === 'archived') {
     return <p className="p-4 text-11 text-neutral-500">{t('tasks.outputsArchivedHint')}</p>;
   }

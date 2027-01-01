@@ -60,9 +60,10 @@ describe('conversationHtml', () => {
     expect(html).not.toContain('li-mark">1.');
   });
 
-  it('有序列表从非 1 起编号时带 start', () => {
+  it('有序列表从非 1 起编号时带 start，且留足两位数序号的左缩进', () => {
     const html = conversationHtml([{ role: 'assistant', at, text: '3. 丙\n4. 丁' }], { title: 't', labels });
     expect(html).toContain('<ol start="3"><li>丙</li><li>丁</li></ol>');
+    expect(html).toContain('.body ol { margin: 6px 0; padding-left: 3em; }');
   });
 
   it('javascript: 链接降成纯文本，不出 <a>', () => {
@@ -85,6 +86,37 @@ describe('conversationHtml', () => {
 
     const without = conversationHtml([{ role: 'assistant', at, text: 'x' }], { title: 't', labels });
     expect(without).not.toContain('<script>');
+  });
+
+  it('markdown 图片：相对/绝对引用按 images 表内联，表格里也出图，点击放大脚本内联', () => {
+    const text = [
+      '| 图 | 说明 |',
+      '| --- | --- |',
+      '| ![表格图](docs/a.png) | 甲 |',
+      '',
+      '![段落图](D:/pics/b.png)',
+      '',
+      '![缺图](missing.png)',
+    ].join('\n');
+    const images = new Map([
+      ['docs/a.png', 'data:image/png;base64,AAA'],
+      ['D:/pics/b.png', 'data:image/jpeg;base64,BBB'],
+    ]);
+    const html = conversationHtml([{ role: 'assistant', at, text }], {
+      title: 't',
+      labels,
+      images,
+    });
+    expect(html).toContain(
+      '<td><img class="md-image" src="data:image/png;base64,AAA" alt="表格图" loading="lazy"></td>',
+    );
+    expect(html).toContain(
+      '<p><img class="md-image" src="data:image/jpeg;base64,BBB" alt="段落图" loading="lazy"></p>',
+    );
+    expect(html).toContain('<span class="image-missing">[Image] 缺图</span>');
+    expect(html).toContain('<script>');
+    expect(html).toContain("t.tagName !== 'IMG'");
+    expect(html).not.toMatch(/<script[^>]*src=/);
   });
 
   it('图片内联 data URL；取不到就给占位文本（不摆裂图），普通文件只列文件名', () => {

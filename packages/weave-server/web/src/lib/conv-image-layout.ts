@@ -147,6 +147,30 @@ function lineWidth(line: ConvImageLine): number {
   return line.indent + (line.marker?.w ?? 0) + line.spans.reduce((n, s) => n + s.w, 0);
 }
 
+type ImagePart = { kind: 'text'; spans: MdSpan[] } | { kind: 'image'; image: MermaidImage };
+
+function inlineImageParts(spans: readonly MdSpan[], images?: Map<string, MermaidImage>): ImagePart[] {
+  const out: ImagePart[] = [];
+  let text: MdSpan[] = [];
+  const flush = (): void => {
+    if (text.length > 0) {
+      out.push({ kind: 'text', spans: text });
+      text = [];
+    }
+  };
+  for (const span of spans) {
+    const image = span.style === 'image' && span.src ? images?.get(span.src) : undefined;
+    if (image) {
+      flush();
+      out.push({ kind: 'image', image });
+    } else {
+      text.push(span);
+    }
+  }
+  flush();
+  return out;
+}
+
 function linesHeight(lines: readonly ConvImageLine[]): number {
   return lines.reduce((n, l) => n + l.gap + l.lh, 0);
 }
@@ -205,6 +229,8 @@ function layoutBlocks(
   pal: Palette,
   diagrams?: Map<string, MermaidImage>,
   frags?: readonly MermaidImage[],
+  images?: Map<string, MermaidImage>,
+  extraImages?: readonly MermaidImage[],
 ): ConvImageBlock[] {
   const out: ConvImageBlock[] = [];
   let y = 0;
@@ -220,6 +246,22 @@ function layoutBlocks(
     w: Math.max(0, ...lines.map(lineWidth)),
     lines,
   });
+  const addImage = (image: MermaidImage): void => {
+    add({ kind: 'box', h: image.h, w: image.w, pad: 0, lines: [], image, border: pal.tableBorder });
+  };
+  const addInline = (
+    spans: readonly MdSpan[],
+    base: ConvFont | undefined,
+    lh: number,
+  ): void => {
+    for (const part of inlineImageParts(spans, images)) {
+      if (part.kind === 'image') {
+        addImage(part.image);
+      } else if (part.spans.some((s) => s.text !== '')) {
+        add(flow(wrapSpans(measure, part.spans, pal, TEXT_MAX, lh, base ? { base } : undefined)));
+      }
+    }
+  };
   // 渲染块引用行把正文切成段：文本段照常排版，viz 段有位图画位图、无位画占位行
   const segs = frags ? visualizeSegments(text) : [{ kind: 'text', text } as VizSeg];
   for (const seg of segs) {
@@ -258,19 +300,24 @@ function layoutBlocks(
         break;
       case 'h': {
         const base: ConvFont = b.level === 1 ? 'h1' : b.level === 2 ? 'strong' : 'h3';
-        add(flow(wrapSpans(measure, b.spans, pal, TEXT_MAX, base === 'h1' ? H1_LH : BODY_LH, { base })));
+        addInline(b.spans, base, base === 'h1' ? H1_LH : BODY_LH);
         break;
       }
       case 'p':
-        add(flow(wrapSpans(measure, b.spans, pal, TEXT_MAX, BODY_LH)));
+        addInline(b.spans, undefined, BODY_LH);
         break;
       case 'list': {
         const lines: ConvImageLine[] = [];
+        const pendingImages: MermaidImage[] = [];
         for (const item of b.items) {
+          const parts = inlineImageParts(item.spans, images);
+          const textSpans = parts.flatMap((p) => (p.kind === 'text' ? p.spans : []));
+          for (const p of parts) if (p.kind === 'image') pendingImages.push(p.image);
+          if (textSpans.length === 0) continue;
           const marker = `${item.marker} `;
           const markerW = measure('body', marker);
           const left = item.level * INDENT_PX;
-          const wrapped = wrapSpans(measure, item.spans, pal, TEXT_MAX - left - markerW, BODY_LH);
+          const wrapped = wrapSpans(measure, textSpans, pal, TEXT_MAX - left - markerW, BODY_LH);
           wrapped.forEach((l, i) => {
             l.indent = i === 0 ? left : left + markerW;
             l.gap = i === 0 && lines.length > 0 ? ITEM_GAP : 0;
@@ -278,14 +325,19 @@ function layoutBlocks(
             lines.push(l);
           });
         }
-        add(flow(lines));
+        if (lines.length > 0) add(flow(lines));
+        for (const image of pendingImages) addImage(image);
         break;
       }
       case 'quote': {
         const qpal: Palette = { ...pal, fg: pal.quote, strong: pal.quote };
         const lines: ConvImageLine[] = [];
+        const pendingImages: MermaidImage[] = [];
         for (const [i, spans] of b.lines.entries()) {
-          const wrapped = wrapSpans(measure, spans, qpal, TEXT_MAX - QUOTE_PAD - QUOTE_BAR, BODY_LH);
+          const parts = inlineImageParts(spans, images);
+          const textSpans = parts.flatMap((p) => (p.kind === 'text' ? p.spans : []));
+          for (const p of parts) if (p.kind === 'image') pendingImages.push(p.image);
+          const wrapped = wrapSpans(measure, textSpans, qpal, TEXT_MAX - QUOTE_PAD - QUOTE_BAR, BODY_LH);
           wrapped.forEach((l, j) => {
             l.indent = QUOTE_PAD + QUOTE_BAR;
             l.gap = i > 0 && j === 0 ? ITEM_GAP : 0;
@@ -300,6 +352,7 @@ function layoutBlocks(
           pad: QUOTE_PAD / 2,
           lines,
         });
+        for (const image of pendingImages) addImage(image);
         break;
       }
       case 'code': {
@@ -347,10 +400,20 @@ function layoutBlocks(
       case 'table': {
         const rows = b.rows;
         if (rows.length === 0) break;
-        const cols = Math.max(...rows.map((r) => r.length));
+        const pendingImages: MermaidImage[] = [];
+        const cellRows = rows.map((row) =>
+          row.map((cell) => {
+            for (const span of cell) {
+              const image = span.style === 'image' && span.src ? images?.get(span.src) : undefined;
+              if (image) pendingImages.push(image);
+            }
+            return cell;
+          }),
+        );
+        const cols = Math.max(...cellRows.map((r) => r.length));
         const natural = Array.from({ length: cols }, (_, c) => {
           let w = 0;
-          for (const row of rows) {
+          for (const row of cellRows) {
             const cell = row[c];
             if (!cell) continue;
             const one = wrapSpans(measure, cell, pal, Number.MAX_SAFE_INTEGER, SMALL_LH, {
@@ -363,7 +426,7 @@ function layoutBlocks(
         const total = natural.reduce((n, w) => n + w, 0);
         const shrink = total > TEXT_MAX ? TEXT_MAX / total : 1;
         const colW = natural.map((w) => Math.max(TABLE_MIN_COL, w * shrink));
-        const cells = rows.map((row, ri) => {
+        const cells = cellRows.map((row, ri) => {
           const cellLines = colW.map((w, c) =>
             wrapSpans(measure, row[c] ?? [], pal, Math.max(10, w - TABLE_PAD * 2), SMALL_LH, {
               base: 'small',
@@ -379,11 +442,13 @@ function layoutBlocks(
           colW,
           rows: cells,
         });
+        for (const image of pendingImages) addImage(image);
         break;
       }
     }
     }
   }
+  for (const image of extraImages ?? []) addImage(image);
   return out;
 }
 
@@ -416,7 +481,7 @@ export function layoutConversation(
   let y = PAD;
   const bubbles: ConvImageBubble[] = [];
   for (const e of entries) {
-    const blocks = layoutBlocks(measure, e.text, pal, diagrams, e.frags);
+    const blocks = layoutBlocks(measure, e.text, pal, diagrams, e.frags, e.mdImages, e.attachmentImages);
     const meta = bare ? { left: [], right: [], w: 0 } : metaRow(measure, opts.theme, e.at, e.tags ?? [], e.role, opts);
     const metaH = bare ? 0 : META_ROW_H;
     const contentW = Math.max(meta.w, 0, ...blocks.map((b) => b.w));

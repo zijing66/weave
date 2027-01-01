@@ -1,9 +1,10 @@
 import { canShareImage, copyImage, copyText, type CopyImageResult } from '@/lib/clipboard';
 import { api } from '@/lib/api';
-import { imageFileName, renderConversationImage, renderFragmentPng } from '@/lib/conv-image';
+import { imageFileName, prepareAttachmentImages, prepareMarkdownImages, renderConversationImage, renderFragmentPng } from '@/lib/conv-image';
 import { saveBlob } from '@/lib/file-download';
 import { conversationHtml, htmlFileName } from '@/lib/conv-html';
-import { parseMarkdown } from '@/lib/conv-markdown';
+import { markdownImageSrcs, parseMarkdown } from '@/lib/conv-markdown';
+import { collectMarkdownImages } from '@/lib/conv-export-images';
 import { renderMermaidSvg } from '@/lib/mermaid';
 import { errorText, type ActionFeedback } from '@/lib/action-feedback';
 import { cssRect } from '@/lib/font-scale';
@@ -71,9 +72,30 @@ const shareImage = (to: 'clipboard' | 'share' | 'download'): void => {
   void fb.run(
     `convImg:${sessionId}`,
     async () => {
-      const render = (): Promise<Blob> =>
-        renderConversationImage(
-          toImageEntries(chosen, t('tasks.convPlan')),
+      const render = async (): Promise<Blob> => {
+        const entries = toImageEntries(chosen, t('tasks.convPlan'));
+        const sources = [
+          ...new Set(
+            chosen
+              .filter((e) => e.role !== 'compaction')
+              .flatMap((e) => markdownImageSrcs(e.text)),
+          ),
+        ];
+        if (sources.length > 0) {
+          const data = await collectMarkdownImages({ sessionId, sources });
+          await prepareMarkdownImages(entries, data);
+        }
+        const attachmentData = new Map<string, string>();
+        for (const entry of entries) {
+          for (const a of entry.imageAttachments ?? []) {
+            if (attachmentData.has(a.id)) continue;
+            const data = await imageDataUrl(a.id);
+            if (data) attachmentData.set(a.id, data);
+          }
+        }
+        if (attachmentData.size > 0) await prepareAttachmentImages(entries, attachmentData);
+        return renderConversationImage(
+          entries,
           // 单选一条 = 只出气泡内容（无 meta 行、无页面背景，画布贴合气泡）
           { stamp: exportStamp, theme, bare: chosen.length === 1 },
           (path) =>
@@ -83,6 +105,7 @@ const shareImage = (to: 'clipboard' | 'share' | 'download'): void => {
               return r.html;
             }),
         );
+      };
       if (to === 'share') {
         let blob: Blob;
         try {
@@ -177,6 +200,14 @@ const exportHtml = (): void => {
         }
       }
 
+      const imageSources = [
+        ...new Set(
+          chosen
+            .filter((e) => e.role !== 'compaction')
+            .flatMap((e) => markdownImageSrcs(e.text)),
+        ),
+      ];
+      const images = await collectMarkdownImages({ sessionId, sources: imageSources });
       const html = conversationHtml(chosen, {
         title: label,
         labels: {
@@ -186,6 +217,7 @@ const exportHtml = (): void => {
         },
         head,
         assets,
+        images,
         diagrams,
         fragments,
       });

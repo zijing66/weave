@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, Eye, FileCode, Folder, FolderOpen, Search } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight, ChevronUp, Eye, FileCode, Folder, FolderOpen, Search } from 'lucide-react';
 import { api, type SessionArtifact } from '@/lib/api';
 import { menuPos } from '@/lib/font-scale';
 import { useTheme } from '@/lib/theme';
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Tooltip } from '@/components/ui/tooltip';
 import { useToast } from '@/components/Toast';
 import { useSessionArtifacts } from './use-session-artifacts';
+import { COARSE_RANGE_KEYS, matchesTimeRange, RANGE_LABEL, type CoarseRangeKey } from './time-range';
 import { exportMarkdownArtifactHtml } from './outputs-export';
 import { ArtifactDetail } from './output-detail';
 import {
@@ -53,6 +54,13 @@ function relativePathOf(root: string | null, abs: string): string {
 
 function nativePath(raw: string): string {
   return /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw;
+}
+
+const META_COL_W = 206;
+const MIN_NAME_COL_W = 180;
+
+function rowMinWidth(depth: number): number {
+  return 6 + depth * 12 + 18 + MIN_NAME_COL_W + META_COL_W;
 }
 
 function IndentGuides({ depth }: { depth: number }) {
@@ -96,7 +104,9 @@ export function OutputsPanel({
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => loadOutputsTreeCollapsed(sessionId) ?? new Set(),
   );
+  const [expandedNames, setExpandedNames] = useState<Set<string>>(new Set());
   const [timeSort, setTimeSort] = useState<'default' | 'asc' | 'desc'>('default');
+  const [range, setRange] = useState<CoarseRangeKey>('all');
   const defaultCollapsedFor = useRef<string | null>(
     loadOutputsTreeCollapsed(sessionId) ? sessionId : null,
   );
@@ -132,7 +142,8 @@ export function OutputsPanel({
   const [search, setSearch] = useState('');
   const [extFilter, setExtFilter] = useState<string | null>(null);
   const searching = search.trim().length > 0;
-  const historyQuery = useSessionArtifacts(sessionId, { history: true, enabled: historyOpen || searching });
+  const filtering = searching || extFilter !== null || range !== 'all';
+  const historyQuery = useSessionArtifacts(sessionId, { history: true, enabled: historyOpen || filtering });
   const data = query.data;
   const selected =
     data?.items.find((a) => a.artifactId === selectedId) ??
@@ -145,6 +156,8 @@ export function OutputsPanel({
     defaultCollapsedFor.current = stored ? sessionId : null;
     historyCollapsedFor.current = null;
     setCollapsed(stored ?? new Set());
+    setExpandedNames(new Set());
+    setRange('all');
   }, [sessionId]);
 
   useEffect(() => {
@@ -159,13 +172,13 @@ export function OutputsPanel({
   }, [data, sessionId]);
 
   useEffect(() => {
-    if (!historyOpen && !searching) return;
+    if (!historyOpen && !filtering) return;
     const history = historyQuery.data?.history ?? data?.history;
     if (!history || historyCollapsedFor.current === sessionId) return;
     historyCollapsedFor.current = sessionId;
     const defaults = defaultCollapsedKeys(buildArtifactForest(history));
     if (defaults.size > 0) setCollapsed((prev) => new Set([...prev, ...defaults]));
-  }, [historyOpen, searching, historyQuery.data, data, sessionId]);
+  }, [historyOpen, filtering, historyQuery.data, data, sessionId]);
 
   useEffect(() => {
     if (!mobileBackRef || !selectedId) return;
@@ -326,81 +339,120 @@ export function OutputsPanel({
   }
   const formats = [...formatCounts.keys()].sort();
   const activeExt = extFilter && (formats.includes(extFilter) || data.items.some((a) => a.ext.toLowerCase() === extFilter)) ? extFilter : null;
+  const now = Date.now();
+  const today0 = new Date(now);
+  today0.setHours(0, 0, 0, 0);
   const matches = (a: SessionArtifact): boolean =>
     (!needle || a.name.toLowerCase().includes(needle)) &&
-    (!activeExt || a.ext.toLowerCase() === activeExt);
+    (!activeExt || a.ext.toLowerCase() === activeExt) &&
+    (range === 'all' ||
+      matchesTimeRange(Date.parse(mtimeOf(a)), range, { now, today0: today0.getTime() }));
   const filteredItems = data.items.filter(matches);
   const projectItems = filteredItems.filter((a) => a.scope === 'project');
   const externalItems = filteredItems.filter((a) => a.scope === 'external');
   const historyItems = (historyQuery.data?.history ?? data.history ?? []).filter(matches);
-  const filtering = searching || activeExt !== null;
   const showHistory = historyOpen || filtering;
   const noMatches = filtering && !historyQuery.isPending && filteredItems.length === 0 && historyItems.length === 0;
 
   const renderRow = (artifact: SessionArtifact, depth: number): ReactElement => {
     const { Icon, className, badgeClassName } = formatIconOf(artifact.ext);
+    const expanded = expandedNames.has(artifact.artifactId);
+    const toggleExpanded = (): void => {
+      setExpandedNames((prev) => {
+        const next = new Set(prev);
+        if (next.has(artifact.artifactId)) next.delete(artifact.artifactId);
+        else next.add(artifact.artifactId);
+        return next;
+      });
+    };
     return (
       <li
         key={artifact.artifactId}
         onContextMenu={openArtifactContextMenu(artifact)}
-        className="group flex w-full items-center border-b border-edge/[0.04] text-11 hover:bg-edge/[0.04]"
+        className="border-b border-edge/[0.04] text-11"
+        style={{ minWidth: rowMinWidth(depth) }}
       >
-        <div className="relative flex shrink-0 items-center gap-1 py-1.5" style={{ paddingLeft: 6 + depth * 12 }}>
-          <IndentGuides depth={depth} />
-          <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
-          <button
-            type="button"
-            data-artifact-id={artifact.artifactId}
-            onClick={() => openArtifact(artifact.artifactId)}
-            className="w-[180px] shrink-0 truncate rounded-sm text-left text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500/70"
-            title={artifact.name}
-          >
-            {artifact.name}
-          </button>
+        <div className="group flex w-full items-center hover:bg-edge/[0.04]">
+          <div className="relative flex min-w-0 flex-1 items-center gap-1 py-1.5" style={{ paddingLeft: 6 + depth * 12 }}>
+            <IndentGuides depth={depth} />
+            <Icon className={cn('h-3.5 w-3.5 shrink-0', className)} />
+            <button
+              type="button"
+              data-artifact-id={artifact.artifactId}
+              onClick={() => openArtifact(artifact.artifactId)}
+              className="min-w-0 flex-1 truncate rounded-sm text-left text-neutral-200 focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500/70"
+              title={artifact.name}
+            >
+              {artifact.name}
+            </button>
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5 px-0.5 py-1.5">
+            <span
+              className={cn(
+                'inline-flex h-4 w-7 shrink-0 items-center justify-center truncate whitespace-nowrap rounded px-0.5 text-9 uppercase',
+                badgeClassName,
+              )}
+            >
+              {artifact.ext ? `.${artifact.ext}` : ''}
+            </span>
+            <span className="inline-flex h-4 w-12 shrink-0 items-center justify-center whitespace-nowrap rounded bg-violet-500/15 px-0.5 text-9 tabular-nums text-violet-300">
+              {sizeText(artifact.size)}
+            </span>
+            <span className="inline-flex h-4 w-16 shrink-0 items-center justify-center whitespace-nowrap rounded bg-amber-500/15 px-0.5 text-9 tabular-nums text-amber-300">
+              {compactStamp(mtimeOf(artifact))}
+            </span>
+            <span className="flex w-14 shrink-0 items-center justify-end">
+              <Tooltip label={t('tasks.outputsPreview')}>
+                <button
+                  type="button"
+                  aria-label={t('tasks.outputsPreview')}
+                  onClick={() => openArtifact(artifact.artifactId)}
+                  className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('tasks.outputsOpenFolder')}>
+                <button
+                  type="button"
+                  aria-label={t('tasks.outputsOpenFolder')}
+                  disabled={artifact.status === 'archived'}
+                  onClick={() => {
+                    void api.openSessionArtifactFolder(sessionId, artifact.artifactId).catch(() => {
+                      toast.show('error', t('tasks.outputsOpenFolderFailed'));
+                    });
+                  }}
+                  className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200 disabled:opacity-40"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                </button>
+              </Tooltip>
+              <Tooltip label={t(expanded ? 'tasks.outputsCollapseName' : 'tasks.outputsExpandName')}>
+                <button
+                  type="button"
+                  aria-label={t(expanded ? 'tasks.outputsCollapseName' : 'tasks.outputsExpandName')}
+                  aria-expanded={expanded}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleExpanded();
+                  }}
+                  className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
+                >
+                  {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+              </Tooltip>
+            </span>
+          </div>
         </div>
-        <div className="sticky right-0 z-10 ml-auto flex shrink-0 items-center gap-0.5 bg-neutral-900 px-0.5 py-1.5">
-          <span
-            className={cn(
-              'inline-flex h-4 w-7 shrink-0 items-center justify-center truncate whitespace-nowrap rounded px-0.5 text-9 uppercase',
-              badgeClassName,
-            )}
+        {expanded && (
+          <div
+            className="border-t border-edge/[0.04] bg-neutral-950/40 py-1.5 pr-2 text-10"
+            style={{ paddingLeft: 6 + depth * 12 + 18 }}
           >
-            {artifact.ext ? `.${artifact.ext}` : ''}
-          </span>
-          <span className="inline-flex h-4 w-12 shrink-0 items-center justify-center whitespace-nowrap rounded bg-violet-500/15 px-0.5 text-9 tabular-nums text-violet-300">
-            {sizeText(artifact.size)}
-          </span>
-          <span className="inline-flex h-4 w-16 shrink-0 items-center justify-center whitespace-nowrap rounded bg-amber-500/15 px-0.5 text-9 tabular-nums text-amber-300">
-            {compactStamp(mtimeOf(artifact))}
-          </span>
-          <span className="flex w-9 shrink-0 items-center justify-end">
-            <Tooltip label={t('tasks.outputsPreview')}>
-              <button
-                type="button"
-                aria-label={t('tasks.outputsPreview')}
-                onClick={() => openArtifact(artifact.artifactId)}
-                className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200"
-              >
-                <Eye className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-            <Tooltip label={t('tasks.outputsOpenFolder')}>
-              <button
-                type="button"
-                aria-label={t('tasks.outputsOpenFolder')}
-                disabled={artifact.status === 'archived'}
-                onClick={() => {
-                  void api.openSessionArtifactFolder(sessionId, artifact.artifactId).catch(() => {
-                    toast.show('error', t('tasks.outputsOpenFolderFailed'));
-                  });
-                }}
-                className="rounded p-0.5 text-neutral-500 hover:bg-edge/[0.08] hover:text-neutral-200 disabled:opacity-40"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-              </button>
-            </Tooltip>
-          </span>
-        </div>
+            <p className="break-all text-neutral-200">{artifact.name}</p>
+            <p className="mt-0.5 break-all text-neutral-500">{artifact.path}</p>
+          </div>
+        )}
       </li>
     );
   };
@@ -466,7 +518,7 @@ export function OutputsPanel({
           type="button"
           onClick={() => toggleDir(node.key)}
           onContextMenu={openDirContextMenu(node)}
-          className="relative flex w-max items-center gap-1 py-1 pr-2 text-left text-10 text-neutral-400 hover:bg-edge/[0.04]"
+          className="relative flex w-max min-w-0 items-center gap-1 py-1 pr-2 text-left text-10 text-neutral-400 hover:bg-edge/[0.04]"
           style={{ paddingLeft: 6 + depth * 12 }}
         >
           <IndentGuides depth={depth} />
@@ -500,7 +552,7 @@ export function OutputsPanel({
     if (items.length === 0) return null;
     return (
       <div>
-        <div className="sticky top-0 z-10 flex items-center gap-1 bg-neutral-950/90 px-2 py-1 text-10 font-medium text-neutral-400 backdrop-blur">
+        <div className="sticky top-6 z-10 flex items-center gap-1 bg-neutral-950/90 px-2 py-1 text-10 font-medium text-neutral-400 backdrop-blur">
           {title} ({items.length})
         </div>
         {renderTree(items)}
@@ -541,6 +593,23 @@ export function OutputsPanel({
             >
               {t('tasks.outputsCollapseAll')}
             </button>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {COARSE_RANGE_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setRange(key)}
+                className={cn(
+                  'rounded px-1.5 py-0.5 text-10',
+                  range === key
+                    ? 'bg-edge/[0.12] text-neutral-100'
+                    : 'text-neutral-500 hover:bg-edge/[0.06] hover:text-neutral-300',
+                )}
+              >
+                {t(RANGE_LABEL[key])}
+              </button>
+            ))}
           </div>
           {formats.length > 0 && (
             <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -584,39 +653,39 @@ export function OutputsPanel({
         <p className="p-4 text-center text-11 text-neutral-500">{t('tasks.outputsEmpty')}</p>
       )}
       {noMatches && <p className="p-4 text-center text-11 text-neutral-500">{t('tasks.outputsNoMatch')}</p>}
-      {(data.items.length > 0 || data.historyCount > 0) && (
-        <div className="flex shrink-0 items-center border-b border-edge/[0.06] bg-neutral-950/50 text-9 text-neutral-500">
-          <span className="min-w-0 flex-1 px-2 py-1">{t('tasks.outputsColumnName')}</span>
-          <div className="flex shrink-0 items-center gap-0.5 px-0.5 py-1">
-            <span className="w-7 text-center">{t('tasks.outputsDetailsExt')}</span>
-            <span className="w-12 text-center">{t('tasks.outputsDetailsSize')}</span>
-            <Tooltip label={t('tasks.outputsSortTime')}>
-              <button
-                type="button"
-                onClick={() =>
-                  setTimeSort((cur) => (cur === 'default' ? 'asc' : cur === 'asc' ? 'desc' : 'default'))
-                }
-                className={cn(
-                  'inline-flex h-4 w-16 shrink-0 items-center justify-center gap-0.5 rounded hover:bg-edge/[0.08] hover:text-neutral-200',
-                  timeSort !== 'default' && 'text-neutral-200',
-                )}
-              >
-                {t('tasks.outputsColumnTime')}
-                {timeSort === 'asc' ? (
-                  <ArrowUp className="h-3 w-3" />
-                ) : timeSort === 'desc' ? (
-                  <ArrowDown className="h-3 w-3" />
-                ) : (
-                  <ArrowUpDown className="h-3 w-3 opacity-50" />
-                )}
-              </button>
-            </Tooltip>
-            <span className="w-9" />
-          </div>
-        </div>
-      )}
       <div ref={treeScrollRef} className="min-h-0 flex-1 overflow-auto">
         <div className="w-max min-w-full">
+          {(data.items.length > 0 || data.historyCount > 0) && (
+            <div className="sticky top-0 z-20 flex h-6 w-full shrink-0 items-center border-b border-edge/[0.06] bg-neutral-950/90 text-9 text-neutral-500 backdrop-blur">
+              <span className="min-w-0 flex-1 px-2">{t('tasks.outputsColumnName')}</span>
+              <div className="flex shrink-0 items-center gap-0.5 px-0.5">
+                <span className="w-7 text-center">{t('tasks.outputsDetailsExt')}</span>
+                <span className="w-12 text-center">{t('tasks.outputsDetailsSize')}</span>
+                <Tooltip label={t('tasks.outputsSortTime')}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTimeSort((cur) => (cur === 'default' ? 'asc' : cur === 'asc' ? 'desc' : 'default'))
+                    }
+                    className={cn(
+                      'inline-flex h-4 w-16 shrink-0 items-center justify-center gap-0.5 rounded hover:bg-edge/[0.08] hover:text-neutral-200',
+                      timeSort !== 'default' && 'text-neutral-200',
+                    )}
+                  >
+                    {t('tasks.outputsColumnTime')}
+                    {timeSort === 'asc' ? (
+                      <ArrowUp className="h-3 w-3" />
+                    ) : timeSort === 'desc' ? (
+                      <ArrowDown className="h-3 w-3" />
+                    ) : (
+                      <ArrowUpDown className="h-3 w-3 opacity-50" />
+                    )}
+                  </button>
+                </Tooltip>
+                <span className="w-14" />
+              </div>
+            </div>
+          )}
           {renderGroup(t('tasks.outputsProject'), projectItems)}
           {renderGroup(t('tasks.outputsExternal'), externalItems)}
           {(data.historyCount > 0 || historyItems.length > 0) && (
@@ -627,7 +696,7 @@ export function OutputsPanel({
                 className="flex w-full items-center gap-1 px-2 py-1.5 text-10 font-medium text-neutral-400 hover:text-neutral-200"
               >
                 {showHistory ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                {t('tasks.outputsHistory')} ({searching ? historyItems.length : data.historyCount})
+                {t('tasks.outputsHistory')} ({filtering ? historyItems.length : data.historyCount})
               </button>
               {showHistory && (
                 <div>

@@ -2,7 +2,6 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '@/i18n/I18nProvider';
 import { useToast } from '@/components/Toast';
 import { Combobox } from '@/components/ui/combobox';
-import type { MessageKey } from '@/i18n/dict';
 import type { SessionRow } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { sessionLabel } from '@/lib/hook-payload';
@@ -16,21 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { RefreshIconButton } from '@/components/RefreshIconButton';
 import { Globe, Loader2 } from 'lucide-react';
 import { Input } from '../ui/input';
-
-/** 时间段快捷档（按 lastSeenAt 过滤）；custom = 起止日期双输入。 */
-type RangeKey = 'all' | 'today' | '1d' | '3d' | '7d' | '30d' | 'over30' | 'custom';
-
-const RANGE_KEYS: RangeKey[] = ['all', 'today', '1d', '3d', '7d', '30d', 'over30', 'custom'];
-const RANGE_LABEL: Record<RangeKey, MessageKey> = {
-  all: 'tasks.rangeAll',
-  today: 'tasks.rangeToday',
-  '1d': 'tasks.range1d',
-  '3d': 'tasks.range3d',
-  '7d': 'tasks.range7d',
-  '30d': 'tasks.range30d',
-  over30: 'tasks.rangeOver30',
-  custom: 'tasks.rangeCustom',
-};
+import { matchesTimeRange, RANGE_KEYS, RANGE_LABEL, type RangeKey } from './time-range';
 
 /**
  * 行序：冻结的活动序快照，与会话列表逐行同口径（跨项目混排，不按项目分组）。
@@ -86,38 +71,16 @@ export const GlobalTasksOverview = memo(function GlobalTasksOverview({
   const filtered = useMemo(() => {
     const list = sessions ?? [];
     const now = Date.now();
-    const today0 = new Date();
+    const today0 = new Date(now);
     today0.setHours(0, 0, 0, 0);
     return list.filter((s) => {
       if (projectFilter !== 'all' && s.projectId !== projectFilter) return false;
-      const ts = Date.parse(s.lastSeenAt);
-      switch (range) {
-        case 'today':
-          return ts >= today0.getTime();
-        case '1d':
-          return ts >= now - 86_400_000;
-        case '3d':
-          return ts >= now - 3 * 86_400_000;
-        case '7d':
-          return ts >= now - 7 * 86_400_000;
-        case '30d':
-          return ts >= now - 30 * 86_400_000;
-        case 'over30':
-          return ts < now - 30 * 86_400_000;
-        case 'custom': {
-          if (fromDate) {
-            const f = Date.parse(`${fromDate}T00:00:00`);
-            if (Number.isFinite(f) && ts < f) return false;
-          }
-          if (toDate) {
-            const u = Date.parse(`${toDate}T23:59:59.999`);
-            if (Number.isFinite(u) && ts > u) return false;
-          }
-          return true;
-        }
-        default:
-          return true;
-      }
+      return matchesTimeRange(Date.parse(s.lastSeenAt), range, {
+        now,
+        today0: today0.getTime(),
+        fromDate,
+        toDate,
+      });
     });
   }, [sessions, projectFilter, range, fromDate, toDate]);
 

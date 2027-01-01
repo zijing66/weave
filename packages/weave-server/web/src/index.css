@@ -181,6 +181,9 @@
   @apply bg-neutral-900 border rounded-lg;
   border-color: rgb(var(--w-edge) / 0.08);
 }
+.prose ol {
+  padding-left: 3em;
+}
 .prose code::before,
 .prose code::after {
   content: '';

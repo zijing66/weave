@@ -191,6 +191,41 @@ describe('layoutConversation', () => {
     expect(table.rows.every((r) => r.cells.length === 2)).toBe(true);
   });
 
+  it('markdown 图片作为独立图片块排版，表格里的图片跟在表格后；缺图回落 alt', () => {
+    const bitmap = { w: 200, h: 60, img: {} as HTMLImageElement };
+    const images = new Map([['a.png', bitmap]]);
+    const blocks = layoutConversation(
+      measure,
+      [{ role: 'assistant', at: AT, text: '前\n\n![示例](a.png)\n\n后', mdImages: images }],
+      opts,
+    ).bubbles[0]!.blocks;
+    expect(blocks.map((b) => b.kind)).toEqual(['flow', 'box', 'flow']);
+    const img = blocks[1]! as BoxBlock;
+    expect(img.image).toBe(bitmap);
+    expect(img.h).toBe(60);
+    expect(img.w).toBe(200);
+    const table = layoutConversation(
+      measure,
+      [{ role: 'assistant', at: AT, text: '| 图 | 说明 |\n| - | - |\n| ![图](a.png) | 甲 |', mdImages: images }],
+      opts,
+    ).bubbles[0]!.blocks;
+    expect(table.map((b) => b.kind)).toEqual(['table', 'box']);
+    expect((table[1]! as BoxBlock).image).toBe(bitmap);
+    const missing = blocksOf('![缺图](missing.png)');
+    expect(missing[0]!.kind).toBe('flow');
+  });
+
+  it('附件图片跟在正文后作为独立图片块', () => {
+    const bitmap = { w: 200, h: 60, img: {} as HTMLImageElement };
+    const blocks = layoutConversation(
+      measure,
+      [{ role: 'user', at: AT, text: '看图', attachmentImages: [bitmap] }],
+      opts,
+    ).bubbles[0]!.blocks;
+    expect(blocks.map((b) => b.kind)).toEqual(['flow', 'box']);
+    expect((blocks[1]! as BoxBlock).image).toBe(bitmap);
+  });
+
   it('气泡下方不留空行（文末换行不算块；高度 = meta 行 + 正文 + 上下内衬）', () => {
     const b = layoutConversation(measure, [{ role: 'assistant', at: AT, text: '答案一行\n' }], opts).bubbles[0]!;
     expect(b.blocks.length).toBe(1);
@@ -311,6 +346,8 @@ describe('drawConversation', () => {
       closePath: () => {},
       fill: () => calls.push('fill'),
       stroke: () => {},
+      clip: () => {},
+      drawImage: () => calls.push('img'),
       save: () => {},
       restore: () => {},
     };

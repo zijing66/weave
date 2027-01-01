@@ -12,6 +12,7 @@
  */
 import { parseMarkdown, type MdBlock, type MdItem, type MdSpan } from './conv-markdown';
 import { stripVisualizeRefs, visualizeSegments } from '../components/tasks/conv-model';
+import { LIGHTBOX_CSS, LIGHTBOX_SCRIPT } from './conv-html-lightbox';
 
 /** 导出需要的条目形状（`ConvEntry` 结构上满足它；纯函数不绑组件类型）。 */
 export interface ConvHtmlEntry {
@@ -35,6 +36,8 @@ export interface HtmlExportOpts {
   head?: string | null;
   /** imageId → data URL（没给到的图退回占位文本，不摆裂图）。 */
   assets?: Map<string, string>;
+  /** markdown 图片原始 src → data URL（内联进导出页，点击可放大预览）。 */
+  images?: Map<string, string>;
   /** mermaid 源码 → 已渲染的 SVG（没给到的回落成代码块）。 */
   diagrams?: Map<string, string>;
   /** 渲染块路径 → 快照 data URL（没给这张表 = 导出里不摆渲染块；表里缺的退回占位文字）。 */
@@ -71,7 +74,15 @@ function stamp(iso: string): string {
   );
 }
 
-function spansHtml(spans: readonly MdSpan[]): string {
+function safeImageSrc(src: string | undefined, images?: Map<string, string>): string | null {
+  if (!src) return null;
+  const inline = images?.get(src);
+  if (inline && /^data:image\//i.test(inline)) return inline;
+  if (/^data:image\//i.test(src) || /^https?:\/\//i.test(src)) return src;
+  return null;
+}
+
+function spansHtml(spans: readonly MdSpan[], images?: Map<string, string>): string {
   return spans
     .map((s) => {
       const inner = escHtml(s.text);
@@ -92,6 +103,11 @@ function spansHtml(spans: readonly MdSpan[]): string {
             ? `<a href="${escHtml(href)}" target="_blank" rel="noreferrer">${inner}</a>`
             : inner;
         }
+        case 'image': {
+          const src = safeImageSrc(s.src, images);
+          if (!src) return `<span class="image-missing">[Image] ${inner}</span>`;
+          return `<img class="md-image" src="${escHtml(src)}" alt="${inner}" loading="lazy">`;
+        }
         default:
           return inner;
       }
@@ -100,7 +116,7 @@ function spansHtml(spans: readonly MdSpan[]): string {
 }
 
 /** 列表：按 `level` 递归建嵌套 `<ul>`/`<ol>`（首项的记号决定序号样式）。 */
-function listHtml(items: readonly MdItem[]): string {
+function listHtml(items: readonly MdItem[], images?: Map<string, string>): string {
   let i = 0;
   const build = (level: number): string => {
     const rows: string[] = [];
@@ -126,7 +142,7 @@ function listHtml(items: readonly MdItem[]): string {
         : /^[•*+-]$/.test(item.marker)
           ? ''
           : `<span class="li-mark">${escHtml(item.marker)}</span> `;
-      let row = `<li>${mark}${spansHtml(item.spans)}`;
+      let row = `<li>${mark}${spansHtml(item.spans, images)}`;
       if (i < items.length && items[i]!.level > level) row += build(items[i]!.level);
       rows.push(`${row}</li>`);
     }
@@ -137,17 +153,17 @@ function listHtml(items: readonly MdItem[]): string {
   return items.length > 0 ? build(items[0]!.level) : '';
 }
 
-function blockHtml(block: MdBlock, diagrams?: Map<string, string>): string {
+function blockHtml(block: MdBlock, opts: HtmlExportOpts): string {
   switch (block.kind) {
     case 'p':
-      return `<p>${spansHtml(block.spans)}</p>`;
+      return `<p>${spansHtml(block.spans, opts.images)}</p>`;
     case 'h': {
       const level = Math.min(6, Math.max(1, block.level));
-      return `<h${level}>${spansHtml(block.spans)}</h${level}>`;
+      return `<h${level}>${spansHtml(block.spans, opts.images)}</h${level}>`;
     }
     case 'code': {
       const code = block.lines.join('\n');
-      const svg = block.lang === 'mermaid' ? diagrams?.get(code) : undefined;
+      const svg = block.lang === 'mermaid' ? opts.diagrams?.get(code) : undefined;
       if (svg) {
         return `<figure class="diagram"><figcaption>mermaid</figcaption><div class="diagram-body">${svg}</div></figure>`;
       }
@@ -155,13 +171,13 @@ function blockHtml(block: MdBlock, diagrams?: Map<string, string>): string {
       return `<pre><code${cls}>${escHtml(code)}</code></pre>`;
     }
     case 'list':
-      return listHtml(block.items);
+      return listHtml(block.items, opts.images);
     case 'quote':
-      return `<blockquote>${block.lines.map((l) => `<p>${spansHtml(l)}</p>`).join('')}</blockquote>`;
+      return `<blockquote>${block.lines.map((l) => `<p>${spansHtml(l, opts.images)}</p>`).join('')}</blockquote>`;
     case 'table': {
       if (block.rows.length === 0) return '';
       const rowHtml = (cells: readonly MdSpan[][], tag: 'th' | 'td'): string =>
-        `<tr>${cells.map((c) => `<${tag}>${spansHtml(c)}</${tag}>`).join('')}</tr>`;
+        `<tr>${cells.map((c) => `<${tag}>${spansHtml(c, opts.images)}</${tag}>`).join('')}</tr>`;
       const [head, ...body] = block.rows;
       return (
         `<table><thead>${rowHtml(head ?? [], 'th')}</thead>` +
@@ -177,7 +193,7 @@ function blockHtml(block: MdBlock, diagrams?: Map<string, string>): string {
 const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 
 function bodyHtml(text: string, opts: HtmlExportOpts): string {
-  const blocks = (md: string): string => parseMarkdown(md).map((b) => blockHtml(b, opts.diagrams)).join('\n');
+  const blocks = (md: string): string => parseMarkdown(md).map((b) => blockHtml(b, opts)).join('\n');
   // 渲染块引用行在导出 HTML 里没有宿主可渲染（私有区字符是乱码）：没给快照表
   // 就剥行保文；给了就按段摆快照（标题栏同 mermaid 块），取不到的退回占位文字
   if (!opts.fragments) return blocks(stripVisualizeRefs(text));
@@ -277,8 +293,8 @@ main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .body p { margin: 6px 0; }
 .body h1, .body h2, .body h3, .body h4, .body h5, .body h6 { margin: 14px 0 6px; line-height: 1.35; }
 .body h1 { font-size: 18px; } .body h2 { font-size: 16px; } .body h3 { font-size: 15px; }
-.body ul, .body ol { margin: 6px 0; padding-left: 22px; }
-.body ul { list-style-type: disc; }
+.body ul { margin: 6px 0; padding-left: 22px; list-style-type: disc; }
+.body ol { margin: 6px 0; padding-left: 3em; }
 .body li { margin: 2px 0; }
 .li-mark { color: var(--muted); }
 .body code { font-family: 'Weave Mono', ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: var(--code); padding: 1px 4px; border-radius: 4px; }
@@ -297,7 +313,7 @@ main { max-width: min(96vw, 1600px); margin: 0 auto; }
 .image { margin: 8px 0; }
 .image img { display: block; max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
 .image-missing { color: var(--muted); font-size: 12px; }
-`;
+${LIGHTBOX_CSS}`;
 
 /** 条目（压缩分隔跳过——它不是谁说的话，与文本/图片导出同口径）→ 完整单页文档。
  *  单条 = 只留正文（无文档头、无条目头/气泡壳，与文本/Markdown 单条同口径）。 */
@@ -317,6 +333,7 @@ export function conversationHtml(
 <p class="meta">${escHtml(stamp(at.toISOString()))} · ${count}</p>
 </header>
 `;
+  const hasImages = parts.some((p) => /<img\b/i.test(p));
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -330,6 +347,7 @@ ${opts.head ?? ''}
 <main>
 ${docHead}${parts.join('\n')}
 </main>
+${hasImages ? `<script>${LIGHTBOX_SCRIPT}</script>` : ''}
 </body>
 </html>
 `;

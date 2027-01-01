@@ -53,7 +53,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         'text-neutral-200 ' +
         '[&_p]:my-1 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 ' +
         '[&_strong]:font-semibold [&_strong]:text-neutral-100 [&_em]:italic ' +
-        '[&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-4 [&_li]:my-0.5 ' +
+        '[&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-9 [&_li]:my-0.5 ' +
         '[&_code]:rounded [&_code]:bg-neutral-950/60 [&_code]:px-1 [&_code]:py-px [&_code]:text-11 [&_code]:text-neutral-300 ' +
         '[&_pre]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:border [&_pre]:border-edge/[0.06] [&_pre]:bg-neutral-950/60 [&_pre]:p-2 ' +
         '[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-11 ' +

@@ -2,20 +2,22 @@
  * 会话正文的 markdown → 块（纯函数、零依赖）。分享出去的图片要跟窗口里那套预览
  * （`AssistantMarkdown` = react-markdown + remark-gfm）**看着一致**，所以只覆盖它
  * 真会渲染的那套：标题 / 段落 / 列表（含任务列表）/ 围栏代码 / 引用 / 表格 /
- * 分隔线，行内粗体 / 斜体 / 行内代码 / 链接（含裸链接）/ 删除线。
+ * 分隔线，行内粗体 / 斜体 / 行内代码 / 链接（含裸链接）/ 删除线 / 图片。
  *
  * 不是完整 GFM：解析不出的记号原样留在文本里——宁可露出记号，也不吞掉内容。
- * 链接只画标签（与窗口同），标签与目标不同则补一个 `(目标)`：图片点不动，不写出来
- * 这条链接就等于丢了。
+ * 链接只画标签（与窗口同），标签与目标不同则补一个 `(目标)`；图片保留 src 供
+ * HTML 导出/内联。
  */
 
-export type MdStyle = 'plain' | 'strong' | 'em' | 'strongEm' | 'code' | 'link' | 'del';
+export type MdStyle = 'plain' | 'strong' | 'em' | 'strongEm' | 'code' | 'link' | 'del' | 'image';
 
 export interface MdSpan {
   text: string;
   style: MdStyle;
   /** 链接目标（只有 link 段可能有；画布只画文本、HTML 导出据此出 `<a href>`）。 */
   href?: string;
+  /** 图片目标（只有 image 段可能有，text = alt）。 */
+  src?: string;
 }
 
 export interface MdItem {
@@ -41,13 +43,14 @@ function combine(outer: MdStyle, inner: MdStyle): MdStyle {
   if (outer === 'plain') return inner;
   if (inner === 'plain') return outer;
   if (outer === 'code' || inner === 'code') return 'code';
+  if (outer === 'image' || inner === 'image') return 'image';
   if (outer === 'link' || inner === 'link') return 'link';
   if (outer === 'del' || inner === 'del') return 'del';
   return 'strongEm';
 }
 
 const INLINE =
-  /(`+)([\s\S]*?)\1|~{2}([\s\S]+?)~{2}|\*{2}([\s\S]+?)\*{2}|_{2}([\s\S]+?)_{2}|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]*)\]\(([^)\s]*)\)|(https?:\/\/[^\s<>()]+)|(\\(?:[\\`*_~{}[\]()#+\-.!>|]))/;
+  /(`+)([\s\S]*?)\1|~{2}([\s\S]+?)~{2}|\*{2}([\s\S]+?)\*{2}|_{2}([\s\S]+?)_{2}|\*([^*\n]+?)\*|_([^_\n]+?)_|(!)?\[([^\]\n]*)\]\(((?:<[^>\n]+>|[^)\s]+)?)(?:\s+"[^"\n]*")?\)|(https?:\/\/[^\s<>()]+)|(\\(?:[\\`*_~{}[\]()#+\-.!>|]))/;
 
 /** 行内记号 → 扁平 span（嵌套记号递归解析，样式按 `combine` 合成）。 */
 export function parseInline(text: string, outer: MdStyle = 'plain'): MdSpan[] {
@@ -77,31 +80,43 @@ export function parseInline(text: string, outer: MdStyle = 'plain'): MdSpan[] {
     } else if (g[5] !== undefined || g[6] !== undefined) {
       flush();
       out.push(...parseInline(g[5] ?? g[6]!, combine(outer, 'em')));
-    } else if (g[7] !== undefined) {
-      const label = g[7];
-      const url = g[8] ?? '';
+    } else if (g[7] !== undefined || g[8] !== undefined) {
+      const isImage = g[7] === '!';
+      const label = g[8] ?? '';
+      const rawUrl = g[9] ?? '';
+      const url = rawUrl.startsWith('<') && rawUrl.endsWith('>') ? rawUrl.slice(1, -1).trim() : rawUrl;
       flush();
-      // 标签与目标分开成两段：一段带 href（HTML 导出要真链接），「(目标)」那段只是
-      // 给人看的补注。拼出来的文本与旧版逐字相同，画布导出不受影响。
-      if (label || url) {
-        out.push({
-          text: label || url,
-          style: combine(outer, 'link'),
-          ...(url !== '' ? { href: url } : {}),
-        });
+      if (isImage) {
+        if (url || label) {
+          out.push({
+            text: label || url,
+            style: combine(outer, 'image'),
+            ...(url !== '' ? { src: url } : {}),
+          });
+        }
+      } else {
+        // 标签与目标分开成两段：一段带 href（HTML 导出要真链接），「(目标)」那段只是
+        // 给人看的补注。拼出来的文本与旧版逐字相同，画布导出不受影响。
+        if (label || url) {
+          out.push({
+            text: label || url,
+            style: combine(outer, 'link'),
+            ...(url !== '' ? { href: url } : {}),
+          });
+        }
+        if (url !== '' && url !== label) {
+          out.push(...parseInline(` (${url})`, combine(outer, 'link')));
+        }
       }
-      if (url !== '' && url !== label) {
-        out.push(...parseInline(` (${url})`, combine(outer, 'link')));
-      }
-    } else if (g[9] !== undefined) {
+    } else if (g[10] !== undefined) {
       // 裸链接：句末标点不属于它，退回正文
-      const trail = /[.,;:!?]+$/.exec(g[9])?.[0] ?? '';
-      const url = g[9].slice(0, g[9].length - trail.length);
+      const trail = /[.,;:!?]+$/.exec(g[10])?.[0] ?? '';
+      const url = g[10].slice(0, g[10].length - trail.length);
       flush();
       out.push({ text: url, style: combine(outer, 'link'), href: url });
       plain = trail;
-    } else if (g[10] !== undefined) {
-      plain += g[10].slice(1);
+    } else if (g[11] !== undefined) {
+      plain += g[11].slice(1);
     }
     rest = rest.slice(m.index + m[0].length);
   }
@@ -287,5 +302,39 @@ export function parseMarkdown(src: string): MdBlock[] {
     i++;
   }
   flushPara();
+  return out;
+}
+
+/** 文档里所有 markdown 图片的原始 src（按出现顺序去重；后续调用方按需解析/内联）。 */
+export function markdownImageSrcs(src: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const visit = (spans: readonly MdSpan[]): void => {
+    for (const s of spans) {
+      if (s.style !== 'image' || !s.src) continue;
+      if (seen.has(s.src)) continue;
+      seen.add(s.src);
+      out.push(s.src);
+    }
+  };
+  for (const b of parseMarkdown(src)) {
+    switch (b.kind) {
+      case 'p':
+      case 'h':
+        visit(b.spans);
+        break;
+      case 'list':
+        for (const item of b.items) visit(item.spans);
+        break;
+      case 'quote':
+        for (const line of b.lines) visit(line);
+        break;
+      case 'table':
+        for (const row of b.rows) for (const cell of row) visit(cell);
+        break;
+      default:
+        break;
+    }
+  }
   return out;
 }

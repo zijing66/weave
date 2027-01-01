@@ -38,8 +38,10 @@ export { layoutConversation, pickScale, variantOf, wrapSpans } from './conv-imag
 export { drawConversation } from './conv-image-draw';
 export {
   imageFileName,
+  prepareAttachmentImages,
   prepareDiagrams,
   prepareFrags,
+  prepareMarkdownImages,
   renderConversationImage,
   renderFragmentPng,
 } from './conv-image-render';

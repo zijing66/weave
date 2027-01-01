@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseInline, parseMarkdown, type MdBlock, type MdSpan } from '../conv-markdown';
+import { markdownImageSrcs, parseInline, parseMarkdown, type MdBlock, type MdSpan } from '../conv-markdown';
 
 const text = (spans: readonly MdSpan[]): string => spans.map((s) => s.text).join('');
 const styles = (spans: readonly MdSpan[]): string[] => spans.map((s) => `${s.text}:${s.style}`);
@@ -45,6 +45,14 @@ describe('parseInline', () => {
 
   it('解析不出的记号原样留下', () => {
     expect(text(parseInline('a * b 与 # 与 | 与 [x]'))).toBe('a * b 与 # 与 | 与 [x]');
+  });
+
+  it('图片：单独成 image span，表格与段落里的绝对/相对路径都收', () => {
+    const img = parseInline('前 ![示例](<./img/图 1.png>) 后');
+    expect(styles(img)).toEqual(['前 :plain', '示例:image', ' 后:plain']);
+    expect(img.find((s) => s.style === 'image')).toMatchObject({ src: './img/图 1.png', text: '示例' });
+    const md = '| 列 |\n| --- |\n| ![图](docs/a.png) |\n\n![绝对](D:/pics/b.png)';
+    expect(markdownImageSrcs(md)).toEqual(['docs/a.png', 'D:/pics/b.png']);
   });
 });
 

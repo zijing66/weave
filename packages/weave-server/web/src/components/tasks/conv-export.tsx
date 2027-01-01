@@ -122,11 +122,15 @@ export const toImageEntries = (entries: readonly ConvEntry[], planLabel: string)
       if (e.role === 'user' && e.fromWeave === true) tags.push({ kind: 'weave', text: 'weave' });
       if (isRemotePrompt(e)) tags.push({ kind: 'name', text: e.fromName! });
       if (e.plan === true) tags.push({ kind: 'plan', text: planLabel });
+      const imageAttachments = (e.attachments ?? [])
+        .filter(isImageUpload)
+        .map((a) => ({ id: a.id, name: a.name }));
       return {
         role: e.role as ConvImageEntry['role'],
         at: e.at,
         text: e.text,
         ...(tags.length > 0 ? { tags } : {}),
+        ...(imageAttachments.length > 0 ? { imageAttachments } : {}),
         ...(e.pipe !== undefined ? { viaWeave: true } : {}),
         ...(e.failed === true ? { failed: true } : {}),
       };

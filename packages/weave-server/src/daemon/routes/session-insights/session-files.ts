@@ -166,6 +166,17 @@ async function handleSessionFilePreview(
     await readSessionPreviewFile(req, res, abs, dl ? rel : undefined);
     return;
   }
+  const artifactId = (url.searchParams.get('artifact') ?? '').trim();
+  const artifact = artifactId ? deps.sessionArtifacts?.getArtifact(sessionId, artifactId) : null;
+  if (artifact) {
+    const root = path.dirname(artifact.path);
+    const insideArtifact =
+      root.endsWith(path.sep) ? abs.startsWith(root) : abs.startsWith(root + path.sep) || abs === root;
+    if (insideArtifact) {
+      await readSessionPreviewFile(req, res, abs, dl ? rel : undefined);
+      return;
+    }
+  }
   // 项目外：证据闸——该会话对话正文里出现过这个路径（原文或变体）才放行
   const hit = sessionPathVariants(rel, abs).some((v) => events.sessionTextContains(sessionId, v));
   if (!hit) {

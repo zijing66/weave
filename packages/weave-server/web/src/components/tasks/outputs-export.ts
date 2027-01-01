@@ -1,6 +1,7 @@
 import { api, type SessionArtifact } from '@/lib/api';
 import { conversationHtml, htmlFileName } from '@/lib/conv-html';
-import { parseMarkdown } from '@/lib/conv-markdown';
+import { markdownImageSrcs, parseMarkdown } from '@/lib/conv-markdown';
+import { collectMarkdownImages } from '@/lib/conv-export-images';
 import { saveBlob } from '@/lib/file-download';
 import { renderMermaidSvg } from '@/lib/mermaid';
 import type { Theme } from '@/lib/theme';
@@ -28,9 +29,15 @@ export async function exportMarkdownArtifactHtml(opts: {
       // 渲染不出就不进表：导出里还是普通代码块
     }
   }
+  const images = await collectMarkdownImages({
+    sessionId,
+    sources: markdownImageSrcs(text),
+    docPath: artifact.path,
+    artifactId: artifact.artifactId,
+  });
   const html = conversationHtml(
     [{ role: 'assistant', at: artifact.mtime ?? artifact.lastSeenAt, text }],
-    { title: artifact.name, labels, head, diagrams },
+    { title: artifact.name, labels, head, diagrams, images },
   );
   saveBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), htmlFileName(artifact.name));
 }
