@@ -199,7 +199,7 @@ function StepActions({
 }) {
   return (
     <div className="space-y-2">
-      {step.id === 'install' && <InstallActions step={step} />}
+      {step.id === 'install' && <InstallActions step={step} harness={harness} onDone={onDone} />}
       {step.id === 'authGateway' && <AuthGatewayActions step={step} harness={harness} projectId={projectId} onDone={onDone} />}
       {step.id === 'permissions' && step.permissions && (
         <PermissionForm step={step} harness={harness} projectId={projectId} onDone={onDone} />

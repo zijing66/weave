@@ -196,6 +196,26 @@ export interface SetupStepsResponse {
   steps: SetupStep[];
 }
 
+/** 升级检测回执（仅提示，不强制更新）。 */
+export interface HarnessInstallLatest {
+  harness: Harness;
+  installed: boolean;
+  currentVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+}
+
+/** 一键安装回执。 */
+export interface HarnessInstallResult {
+  ok: boolean;
+  harness: Harness;
+  version: string | null;
+  exitCode: number | null;
+  timedOut?: boolean;
+  output?: string;
+  error: string | null;
+}
+
 /** 权限子面动作回执：apply/reset 两拍。 */
 export interface PermissionsActionResponse {
   requiresConfirm?: boolean;
@@ -351,6 +371,13 @@ export const configApi = {
     if (projectId != null) params.set('projectId', String(projectId));
     return apiFetch<SetupStepsResponse>(`/harness-setup-steps?${params}`);
   },
+  getHarnessInstallLatest: (harness: Harness): Promise<HarnessInstallLatest> =>
+    apiFetch<HarnessInstallLatest>(`/harness-install-latest?harness=${encodeURIComponent(harness)}`),
+  postHarnessInstall: (harness: Harness): Promise<HarnessInstallResult> =>
+    apiFetch<HarnessInstallResult>('/harness-install', {
+      method: 'POST',
+      body: JSON.stringify({ harness }),
+    }),
   /** 对比页取目标原文：target = live（磁盘）/ backup（backupId）/ profile（id）。 */
   postConfigCompare: (body: {
     harness: Harness;

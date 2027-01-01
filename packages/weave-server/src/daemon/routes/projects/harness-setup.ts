@@ -1,18 +1,88 @@
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Harness } from '@weavecode/core';
 import { isHarness, HARNESS_KEYS } from '@weavecode/core';
 import { HARNESS_DRIVERS, HARNESS_INSTALL } from '@weavecode/harness';
 import type { WeaveServerDeps } from '../../server.js';
 import { configSurfaceFor } from '../../../surfaces.js';
 import { listGateways } from '../../../config/gateways.js';
 import { listSharedGateways } from '../../../config/shared-gateways.js';
-import { sendJson } from '../../http.js';
-import { probeBinVersion } from '../../project-harnesses.js';
+import { readBody, sendJson } from '../../http.js';
+import { invalidateBinVersion, probeBinVersion } from '../../project-harnesses.js';
 import { getHarnessConfigDir } from '../../../db/paths.js';
 
 /** GET /harness-install-status 的短 TTL 缓存：装完 init 后引导卡要能看到「已装」。 */
 let installStatusCache: { at: number; value: Promise<unknown> } | null = null;
 const INSTALL_STATUS_TTL_MS = 15_000;
+
+const LATEST_TTL_MS = 300_000;
+const latestCache = new Map<string, { at: number; value: Promise<string | null> }>();
+const installsInFlight = new Set<Harness>();
+
+function binOf(harness: Harness): string | null {
+  const spec = HARNESS_DRIVERS[harness].resume;
+  return (spec?.resolveBin?.() ?? spec?.bin) || null;
+}
+
+function latestOf(harness: Harness): Promise<string | null> {
+  const cached = latestCache.get(harness);
+  if (cached && Date.now() - cached.at < LATEST_TTL_MS) return cached.value;
+  const value = HARNESS_INSTALL[harness].latestVersion().catch(() => null);
+  latestCache.set(harness, { at: Date.now(), value });
+  return value;
+}
+
+function isNewerVersion(latest: string, current: string): boolean {
+  const a = latest.split(/[.+-]/).map((n) => Number.parseInt(n, 10));
+  const b = current.split(/[.+-]/).map((n) => Number.parseInt(n, 10));
+  for (let i = 0; i < 3; i++) {
+    const x = Number.isFinite(a[i]) ? a[i]! : 0;
+    const y = Number.isFinite(b[i]) ? b[i]! : 0;
+    if (x !== y) return x > y;
+  }
+  return false;
+}
+
+function runInstallPlan(plan: { command: string; args: string[]; shell: boolean }): Promise<{
+  ok: boolean;
+  exitCode: number | null;
+  output: string;
+  timedOut: boolean;
+}> {
+  return new Promise((resolve) => {
+    let output = '';
+    const append = (chunk: Buffer): void => {
+      output = (output + chunk.toString()).slice(-8000);
+    };
+    const child = plan.shell
+      ? spawn([plan.command, ...plan.args].join(' '), {
+          shell: true,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : spawn(plan.command, plan.args, {
+          shell: false,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, 300_000);
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ ok: false, exitCode: null, output: `${output}${err.message}`, timedOut });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ ok: code === 0 && !timedOut, exitCode: code, output, timedOut });
+    });
+  });
+}
 
 /**
  * 机器级 harness 安装态与配置页步骤路由。返回 true = 本路由认领；false = 未命中。
@@ -45,6 +115,77 @@ export async function handleHarnessSetupRoutes(
       installStatusCache = { at: Date.now(), value };
     }
     sendJson(res, 200, { status: await installStatusCache.value });
+    return true;
+  }
+
+  // GET /harness-install-latest — 升级检测（仅提示，不自动更新）：现装版本 vs 官方最新版。
+  if (pathname === '/harness-install-latest' && req.method === 'GET') {
+    const url = new URL(req.url ?? '', 'http://x');
+    const harness = url.searchParams.get('harness');
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    const bin = binOf(harness);
+    const [currentVersion, latestVersion] = await Promise.all([
+      bin ? probeBinVersion(bin) : Promise.resolve(null),
+      latestOf(harness),
+    ]);
+    sendJson(res, 200, {
+      harness,
+      installed: currentVersion !== null,
+      currentVersion,
+      latestVersion,
+      updateAvailable: Boolean(currentVersion && latestVersion && isNewerVersion(latestVersion, currentVersion)),
+    });
+    return true;
+  }
+
+  // POST /harness-install — 一键安装/更新到官方最新版（走 HARNESS_INSTALL.plan）。
+  if (pathname === '/harness-install' && req.method === 'POST') {
+    let body: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse((await readBody(req)) || '{}') as unknown;
+      body = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      sendJson(res, 400, { error: 'Invalid JSON body' });
+      return true;
+    }
+    const harness = body['harness'];
+    if (!isHarness(harness)) {
+      sendJson(res, 400, { error: 'Unknown harness' });
+      return true;
+    }
+    if (installsInFlight.has(harness)) {
+      sendJson(res, 409, { error: 'Install already running' });
+      return true;
+    }
+    installsInFlight.add(harness);
+    try {
+      const spec = HARNESS_DRIVERS[harness].resume;
+      const bin = binOf(harness);
+      const before = bin ? await probeBinVersion(bin) : null;
+      const plan = HARNESS_INSTALL[harness].plan({ installed: before !== null, bin: spec?.resolveBin?.() ?? null });
+      const result = await runInstallPlan(plan);
+      if (bin) invalidateBinVersion(bin);
+      installStatusCache = null;
+      latestCache.delete(harness);
+      const afterBin = binOf(harness);
+      const version = afterBin ? await probeBinVersion(afterBin) : null;
+      sendJson(res, 200, {
+        ok: result.ok,
+        harness,
+        version,
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+        output: result.output,
+        error: result.ok ? null : result.timedOut ? 'Install timed out' : `exit ${result.exitCode ?? 'error'}`,
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: (err as Error).message });
+    } finally {
+      installsInFlight.delete(harness);
+    }
     return true;
   }
 

@@ -261,6 +261,8 @@ export type {
   ConfigCompareResponse,
   SetupStep,
   SetupStepsResponse,
+  HarnessInstallLatest,
+  HarnessInstallResult,
   GatewayApplyResponse,
   GatewayEntryRow,
   GatewayModelRow,

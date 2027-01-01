@@ -197,6 +197,11 @@ function ttlOf(value: string | null): number {
   return value === null ? NEGATIVE_TTL_MS : VERSION_TTL_MS;
 }
 
+/** 安装/升级后清掉缓存版本，下一次探测拿到新值。 */
+export function invalidateBinVersion(bin: string): void {
+  versionCache.delete(bin);
+}
+
 function probeAndStore(bin: string): Promise<string | null> {
   const cached = versionCache.get(bin);
   if (cached?.pending) return cached.pending;
