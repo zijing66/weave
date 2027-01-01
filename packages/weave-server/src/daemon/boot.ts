@@ -85,7 +85,8 @@ import { resolveStaticDir } from './static.js';
 import { openPetWindow } from './pet-window.js';
 import { seedBuiltinPets } from './pet-seed.js';
 import { PeerRepository } from '../repositories/peers.js';
-import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath, getFileFactsCachePath } from '../db/paths.js';
+import { getPeerTokensDir, getCertsDir, getInitProbeLedgerPath, getFingerprintIndexPath, getDbPath, getFileFactsCachePath, getSystemLogsDir } from '../db/paths.js';
+import { SystemLogStore } from './system-log.js';
 import { dbReadWorkersEnabled, startDbReadWorker } from '../db/read-worker.js';
 import { readJsonLedger, writeJsonLedger } from '../db/json-ledger.js';
 import { startMdnsAdvertiser, type MdnsAdvertiser } from './mdns-advertiser.js';
@@ -185,6 +186,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
   const hookDispatches = new HookDispatchRepository(db);
   const hookSessions = new SessionRepository(db);
   const hookBus = new HookEventBus();
+  const systemLogs = new SystemLogStore({ dir: getSystemLogsDir(), bus: hookBus });
   foundationMark.end();
   const pluginMark = prepare.section('plugin-host', '插件宿主与事件分发器');
   // 插件 SPI 加载是异步的，dispatcher 先持有一个 holder；加载完成后接管查询并开启热重载。
@@ -546,6 +548,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     sideQuestions,
     sideQuestionDeps,
     dashboardRate,
+    systemLogs,
     sessionWatches,
     uploads,
     watchEngine,
@@ -672,6 +675,7 @@ export async function bootDaemon(opts: BootDaemonOptions): Promise<void> {
     rpgXp,
     rpgInvitations,
     rpgCastKernel,
+    systemLogs,
     dashboardPusher,
     metricsSampler,
     pluginManager,

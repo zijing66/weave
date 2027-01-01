@@ -12,6 +12,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { errorText } from '@/lib/action-feedback';
 import { useToast } from '@/components/Toast';
+import { SystemEventsCard } from './SystemEventsCard';
 
 /** 图窗：1 小时 × 10 秒一格。 */
 const WINDOW_MS = 3_600_000;
@@ -327,6 +328,7 @@ export function DashboardOverview({
         </div>
         <div ref={el} className="mt-1 h-[150px] text-neutral-400 lg:h-[190px]" />
       </div>
+      <SystemEventsCard />
 
       <div className="rounded-xl border border-edge/[0.06] bg-neutral-900/40 p-3">
         <div className="flex flex-wrap items-baseline gap-x-2">

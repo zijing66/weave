@@ -204,6 +204,12 @@ export type HookBusMessage =
       bindingName: string;
       sessionId: string | null;
       at: string;
+    }
+  /** 系统关键日志（24h 保留）：新事件或同 code+对象 60s 合并后的更新帧。 */
+  | {
+      kind: 'system.log';
+      at: string;
+      entry: import('../daemon/system-log.js').SystemLogEntry;
     };
 
 export class HookEventBus {

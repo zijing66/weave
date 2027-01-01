@@ -188,6 +188,11 @@ export function getApiLogsDir(dir?: string): string {
   return path.join(getLogsDir(dir), 'api');
 }
 
+/** 系统关键日志根（按小时 JSONL，24h 滚动清理；见 daemon/system-log.ts）。 */
+export function getSystemLogsDir(dir?: string): string {
+  return path.join(getLogsDir(dir), 'system');
+}
+
 /** hook 文件化管道的落点根（inbox / mirror / outbox 分片、旁路凭据、promptbox）。 */
 export function getHooksDir(dir?: string): string {
   return path.join(dataRoots(dir).cache, 'hooks');

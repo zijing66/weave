@@ -3,6 +3,7 @@ import {
   DEFAULT_MEMORY_PRESSURE_SETTINGS,
   normalizeMemoryPressure,
 } from '../../daemon/settings.js';
+import type { SystemLogInput } from '../../daemon/system-log.js';
 import type { SessionRow } from '../../repositories/session-rows.js';
 import {
   MemoryPressureEvictor,
@@ -205,6 +206,35 @@ describe('MemoryPressureEvictor（压力态迟滞、冷却、只淘汰最旧）'
     h.advance(60_000);
     expect(await evictor.tick()).toBe(0);
     expect(evictor.underPressure).toBe(false);
+  });
+
+  it('压力进入 / 回收 / 回收失败 / 恢复各出一条系统事件', async () => {
+    const events: SystemLogInput[] = [];
+    const h = makeDeps({
+      onSystemEvent: (e) => {
+        events.push(e);
+      },
+    });
+    const evictor = new MemoryPressureEvictor(h.deps);
+    await evictor.tick();
+    expect(events.map((e) => e.code)).toEqual(['memory.low', 'session.evicted']);
+    expect(events[1]).toMatchObject({
+      level: 'warn',
+      category: 'memory',
+      sessionId: 'older',
+      sessionTitle: 'older',
+      projectId: 1,
+    });
+
+    h.advance(60_000);
+    h.deps.stopSession = async () => ({ ok: false, error: 'boom' });
+    await evictor.tick();
+    expect(events.at(-1)).toMatchObject({ code: 'session.evict_failed', level: 'error', detail: 'boom' });
+
+    h.setFree(20);
+    h.advance(60_000);
+    await evictor.tick();
+    expect(events.at(-1)).toMatchObject({ code: 'memory.recovered', level: 'info' });
   });
 
   it('关闭时不动作；低于低水位时只取排序最旧者（maxEvictPerRound=1）', async () => {

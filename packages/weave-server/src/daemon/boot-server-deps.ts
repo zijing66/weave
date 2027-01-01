@@ -77,6 +77,7 @@ export interface BootServerDepsInput {
   rpgXp: WeaveServerDeps['rpgXp'];
   rpgInvitations: WeaveServerDeps['rpgInvitations'];
   rpgCastKernel: WeaveServerDeps['rpgCastKernel'];
+  systemLogs: WeaveServerDeps['systemLogs'];
   dashboardPusher: { attach(): void };
   metricsSampler: { attach(): void };
   pluginManager: WeaveServerDeps['hookPlugins'];
@@ -159,6 +160,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     rpgXp,
     rpgInvitations,
     rpgCastKernel,
+    systemLogs,
     dashboardPusher,
     metricsSampler,
     pluginManager,
@@ -259,6 +261,7 @@ export function buildServerDeps(input: BootServerDepsInput): WeaveServerDeps {
     rpgXp,
     rpgInvitations,
     rpgCastKernel,
+    systemLogs,
     onAttach: () => {
       dashboardPusher.attach();
       metricsSampler.attach();

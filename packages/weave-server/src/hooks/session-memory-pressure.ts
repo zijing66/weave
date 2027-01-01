@@ -7,6 +7,7 @@ import {
   type MemoryPressureSettings,
 } from '../daemon/settings/schema.js';
 import type { SessionRow } from '../repositories/session-rows.js';
+import type { SystemLogInput } from '../daemon/system-log.js';
 
 /**
  * 内存压力下的 LRU 会话回收：可用物理内存低于低水位时，按会话最近活跃时间
@@ -128,6 +129,8 @@ export interface MemoryPressureEvictorDeps {
   sampleMemory?: () => MemorySample;
   now?: () => number;
   log?: (message: string) => void;
+  /** 系统关键日志出口（内存压力/回收结果）；缺省不记。 */
+  onSystemEvent?: (event: SystemLogInput) => void;
   /** 回收记录落盘路径；null = 不落盘（测试用）。缺省 cache 账面文件。 */
   ledgerPath?: string | null;
   onChange?: () => void;
@@ -172,11 +175,37 @@ export class MemoryPressureEvictor {
       this.log(
         `low memory: available ${freePercent.toFixed(1)}% (${formatMb(sample.freeBytes)}/${formatMb(sample.totalBytes)} MB) < ${settings.lowAvailablePercent}% — evicting idle sessions`,
       );
+      this.deps.onSystemEvent?.({
+        level: 'warn',
+        category: 'memory',
+        code: 'memory.low',
+        title: `可用内存不足（${freePercent.toFixed(1)}%）`,
+        detail: `可用 ${formatMb(sample.freeBytes)} MB / ${formatMb(sample.totalBytes)} MB，低于阈值 ${settings.lowAvailablePercent}%，开始回收空闲会话`,
+        meta: {
+          freePercent: Math.round(freePercent * 10) / 10,
+          freeBytes: sample.freeBytes,
+          totalBytes: sample.totalBytes,
+          thresholdPercent: settings.lowAvailablePercent,
+        },
+      });
     } else if (freePercent >= settings.highAvailablePercent) {
       this.pressure = false;
       this.log(
         `memory recovered: available ${freePercent.toFixed(1)}% >= ${settings.highAvailablePercent}% — stop evicting`,
       );
+      this.deps.onSystemEvent?.({
+        level: 'info',
+        category: 'memory',
+        code: 'memory.recovered',
+        title: `内存已恢复（${freePercent.toFixed(1)}%）`,
+        detail: `可用 ${formatMb(sample.freeBytes)} MB / ${formatMb(sample.totalBytes)} MB，达到恢复阈值 ${settings.highAvailablePercent}%`,
+        meta: {
+          freePercent: Math.round(freePercent * 10) / 10,
+          freeBytes: sample.freeBytes,
+          totalBytes: sample.totalBytes,
+          thresholdPercent: settings.highAvailablePercent,
+        },
+      });
       return 0;
     }
     if (this.lastEvictAt > 0 && now - this.lastEvictAt < settings.cooldownMs) return 0;
@@ -253,6 +282,7 @@ export class MemoryPressureEvictor {
         ...(result.error ? { detail: result.error } : {}),
       };
       this.record(record);
+      const sessionLabel = row.title ? `「${row.title}」` : row.sessionId;
       if (result.ok) {
         evicted++;
         this.evictedAt.set(row.sessionId, now);
@@ -260,6 +290,17 @@ export class MemoryPressureEvictor {
         this.log(
           `evicted ${row.sessionId} (idle ${Math.round(idleMs / 1000)}s, available ${freePercent.toFixed(1)}%)`,
         );
+        this.deps.onSystemEvent?.({
+          level: 'warn',
+          category: 'memory',
+          code: 'session.evicted',
+          title: `内存不足，关闭空闲会话 ${sessionLabel}`,
+          detail: `空闲 ${Math.round(idleMs / 1000)}s · 可用内存 ${freePercent.toFixed(1)}%（${formatMb(sample.freeBytes)} MB）`,
+          sessionId: row.sessionId,
+          ...(row.title ? { sessionTitle: row.title } : {}),
+          ...(row.projectId != null ? { projectId: row.projectId } : {}),
+          meta: { idleMs, freePercent: record.freePercent, freeBytes: sample.freeBytes, totalBytes: sample.totalBytes },
+        });
       } else {
         const attempts = (this.failedUntil.get(row.sessionId)?.attempts ?? 0) + 1;
         const backoffMs = Math.min(
@@ -270,6 +311,17 @@ export class MemoryPressureEvictor {
         this.log(
           `evict ${row.sessionId} failed: ${result.error ?? 'unknown error'} (idle ${Math.round(idleMs / 1000)}s, retry in ${Math.round(backoffMs / 1000)}s)`,
         );
+        this.deps.onSystemEvent?.({
+          level: 'error',
+          category: 'memory',
+          code: 'session.evict_failed',
+          title: `内存压力回收会话失败 ${sessionLabel}`,
+          detail: result.error ?? 'unknown error',
+          sessionId: row.sessionId,
+          ...(row.title ? { sessionTitle: row.title } : {}),
+          ...(row.projectId != null ? { projectId: row.projectId } : {}),
+          meta: { idleMs, freePercent: record.freePercent, retryMs: backoffMs },
+        });
       }
     }
     this.lastEvictAt = now;

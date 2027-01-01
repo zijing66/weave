@@ -14,6 +14,7 @@ import { handleWatchRoutes } from './routes/watches.js';
 import { handleOrchestrationRoutes } from './routes/orchestration.js';
 import { handleExtensionRoutes } from './routes/extension.js';
 import { handleRuntimeHostRoutes } from './routes/runtime-host.js';
+import { handleSystemLogRoutes } from './routes/system-logs.js';
 import { handleSessionRoutes } from './routes/sessions.js';
 import { handleMessageRoutes, handleMessageOpsRoutes, handleMessagingMetaRoutes } from './routes/messages.js';
 import { handleWorktreeMergeRoutes } from './routes/worktree-merge.js';
@@ -36,6 +37,7 @@ export async function handleHooksRoutes(
     pathname.startsWith('/hooks/') ||
     pathname === '/dashboard' ||
     pathname === '/dashboard/refresh' ||
+    pathname === '/system-logs' ||
     pathname === '/sessions' ||
     pathname.startsWith('/sessions/') ||
     pathname.startsWith('/session-git/') ||
@@ -87,6 +89,8 @@ export async function handleHooksRoutes(
   }
 
   if (await handleRuntimeHostRoutes(req, res, deps, pathname)) return true;
+
+  if (await handleSystemLogRoutes(req, res, deps, pathname, url)) return true;
 
   if (await handleSessionRoutes(req, res, deps, pathname, url)) return true;
 

@@ -3,6 +3,7 @@ import type { ToolPreview } from '@weavecode/harness';
 import { authState, recheckAuth, subscribeAuth } from './auth';
 import { parseWindowName } from '../components/popup/core/policy';
 import type { NarrationSeg } from '../components/tasks/conv-model';
+import type { SystemLogEntry } from './api/system-logs';
 
 /**
  * 全站唯一的 /events 客户端 + 发布订阅总线。
@@ -102,6 +103,8 @@ export interface HookFrame {
   trigger?: 'manual' | 'webhook' | 'cron' | 'blocked';
   /** 两条编排帧都带的时刻（终态落定时刻也用它）。 */
   at?: string;
+  /** system.log 帧：系统关键日志条目（新事件或 60s 合并后的更新）。 */
+  entry?: SystemLogEntry;
 }
 
 type FrameHandler = (frame: SseFrame) => void;

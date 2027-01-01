@@ -7,6 +7,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 ### 新功能
 
 - **任务归属按语义项目解析（修复派单归因）**：superagent 仓 `projects/<项目>/**` 下的记录/测试/脚本/产物归属 `<项目>` 对应项目（按 `.project-id`/目录名对回），只有超级代理仓自身维护才归 superagent；新增 `GET /projects/resolve-task-project` 与 MCP `resolve_task_project`，`new_session` 支持 `taskPath` 校验（归属不符 409 拒建）；`dispatch` skill 与协调者人设要求派单前先解析归属，`list_projects` 回包补 `superagent` 标记。
+- **首页仪表盘「系统事件」**：事件速率图下新增系统关键日志卡（分级 badge：严重/错误/警告/信息、分类标签、会话名、×N 合并计数、可展开详情与 meta），默认近 1 小时、可切 6h/24h，6h/24h 附按小时堆叠柱；覆盖内存压力进入/恢复、内存不足回收会话成功/失败、会话实例退出/出错、Runtime Host 连接/断连。日志仅内存保留 24 小时并异步落 `cache/logs/system` 小时 JSONL 供重启/崩溃回溯，超过 24h 自动清理；同 code+对象 60 秒内合并为一条 ×N；`GET /system-logs?window=1h|6h|24h` 首次/切窗读取，新事件经既有 `/events` 的 `system.log` 帧直推，不轮询。
 - **超级代理仓自己的会话只允许前台手动创建**：`/projects/:id/new-session` 对 superagent 项目拒绝 MCP/联邦自动创建（`viaMcp`）与项目 token 调用（409，提示仅可从 dashboard 手动创建），前台手动新建照常；协调者人设与 `new_session` MCP 说明同步。
 - **超级代理项目会话不自动回收**：超级代理仓的会话不再按 1 小时无 prompt / `sessions.idleDays` 闲置窗过期删除，也不被宿主空壳判定清走、不进入「已收纳」、不被归档自动关终端、不被内存压力 LRU 淘汰（`autoDeleteAt` 恒为空、倒计时隐藏），只由手动删除。
 - **超级代理派单放开子 agent 并行**：协调者人设与 `dispatch` skill 写明派单正文可提示目标会话按任务需要自行派多个子 agent 并行推进，视具体任务而定、不强制每个会话都派（任务仍只派给一个会话承接）。
@@ -49,6 +50,8 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **会话列表 200 行硬上限截断**：`SessionRepository.list/listWithCountsScoped` 去掉写死的 `LIMIT 200`——此前按 `created_at` 截断会把最老的活跃会话连同归档行一起截掉（归档过滤在路由层，200 行里归档还占配额，超出部分整批不可见）；现在全量返回，归档分区仍按 `archive=omit/only` 在路由层分开。
+- **claude 判活 PID 复用假活**：注册表 `procStart` 与进程真实启动时间（Windows 批量 `Get-Process StartTime.ToFileTime`，15s 快照）比对，不匹配即判死（死会话 PID 被别的进程复用不再显示为活）；探针不可用/快照缺席时回落 `kill(pid,0)`，不误判死。
 - **删会话时停止活实例/终端（防止会话被 hook 事件复活）**：`DELETE /sessions/:id` 先杀绑定该会话的活 headless 实例（`killInstance`），没有活 headless 实例时对既有终端 pane 调 `closePane` 兜底，再清会话数据；此前删会话只清库，Runtime Host 里的 Agent 进程继续运行，下一条 hook 事件（如跨会话消息的 `UserPromptSubmit`）会把刚删的会话行重新建出来（2027-01-01 实测旧误派会话删后 12 小时被跨会话消息复活）。
 - **Markdown 两位数有序列表序号左侧被裁切**：统一加大所有 Markdown 预览器的有序列表左缩进——共享 `AssistantMarkdown`（对话气泡/输出预览/AI 助手/旁路问答/路径卡片）`ol` 缩进 16→36px，`.prose` 预览面（FileViewer / 文件浏览预览 / Skill 详情）`ol` 缩进 3em，导出 HTML 的 `ol` 缩进同步改为 3em；两位数/三位数序号不再溢出可见区域。
 - **输出产物树横向滚动、右侧固定列与列错位修复**：恢复树的横向滚动（`w-max min-w-full`，深目录/窄屏可横滚查看）；右侧类型/大小/时间/操作列与表头对应列恢复 `sticky right-0` 固定（带不透明底色），横滚时固定列不移动且与表头始终对齐；列头与「项目内/项目外」分组头移入同一滚动容器并 sticky；文件名列恢复固定 180px 宽度并超出省略，唯一变化是行尾展开按钮可查看完整名与路径，不再随容器宽度伸缩。

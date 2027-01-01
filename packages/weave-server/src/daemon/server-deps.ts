@@ -46,6 +46,7 @@ import type { ToolkitService } from '../hooks/toolkit.js';
 import type { ProjectOpener } from './opener.js';
 import type { WorktreeGitExec } from './worktree.js';
 import type { AuthService } from './dashboard-auth.js';
+import type { SystemLogStore } from './system-log.js';
 
 export interface WeaveServerDeps {
   projects: ProjectRepository;
@@ -78,6 +79,8 @@ export interface WeaveServerDeps {
   fingerprintCache?: FingerprintCache;
   /** 接口日志（出入参 + 耗时按小时 JSONL；GET /api-logs 查询）；缺省 `<cache>/logs/api`。 */
   apiLog?: ApiLogger;
+  /** 系统关键日志（24h 内存 + 小时 JSONL 缓存）；GET /system-logs 查询。 */
+  systemLogs?: SystemLogStore;
   /** Directory of the built SPA to statically host; optional. */
   staticDir?: string;
   /** Directory-opening backend for the project context menu; spied in tests. */

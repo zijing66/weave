@@ -73,6 +73,73 @@ import {
 import { wireHookFilePipeline } from './hook-pipeline.js';
 import { deleteSessionArtifacts, type SessionArtifactsService } from './session-artifacts.js';
 import type { BootScope } from './boot-tree.js';
+import type { SystemLogStore } from './system-log.js';
+
+/** 系统关键日志的事件源接线：实例退出/出错 + Runtime Host 连接变化。 */
+export function startSystemLogFeed(deps: {
+  systemLogs: SystemLogStore;
+  runtimeSup: Pick<RuntimeSupervisor, 'onEvent' | 'onState'>;
+  agentInstances: Pick<AgentInstanceRepository, 'get'>;
+  sessions: Pick<SessionRepository, 'getBySessionId'>;
+}): void {
+  const { systemLogs, runtimeSup, agentInstances, sessions } = deps;
+  runtimeSup.onEvent((frame) => {
+    const instanceId = String(frame.instanceId ?? '');
+    if (instanceId && frame.type === 'instance.exited') {
+      const inst = agentInstances.get(instanceId);
+      const sess = inst?.harnessSessionId ? sessions.getBySessionId(inst.harnessSessionId) : undefined;
+      const exitCode = Number(frame.exitCode ?? 0);
+      systemLogs.emit({
+        level: exitCode === 0 ? 'info' : 'warn',
+        category: 'session',
+        code: 'session.instance_exited',
+        title: exitCode === 0 ? `会话实例已退出 ${sessionLabelOf(sess, inst, instanceId)}` : `会话实例异常退出 ${sessionLabelOf(sess, inst, instanceId)}（exit ${exitCode}）`,
+        ...(sess?.projectId != null ? { projectId: sess.projectId } : {}),
+        ...(sess ? { sessionId: sess.sessionId } : {}),
+        ...(sess?.title ? { sessionTitle: sess.title } : {}),
+        meta: { instanceId, exitCode },
+      });
+    } else if (instanceId && frame.type === 'instance.error') {
+      const inst = agentInstances.get(instanceId);
+      const sess = inst?.harnessSessionId ? sessions.getBySessionId(inst.harnessSessionId) : undefined;
+      systemLogs.emit({
+        level: 'error',
+        category: 'session',
+        code: 'session.instance_error',
+        title: `会话实例出错 ${sessionLabelOf(sess, inst, instanceId)}`,
+        detail: String(frame.error ?? 'instance error'),
+        ...(sess?.projectId != null ? { projectId: sess.projectId } : {}),
+        ...(sess ? { sessionId: sess.sessionId } : {}),
+        ...(sess?.title ? { sessionTitle: sess.title } : {}),
+        meta: { instanceId },
+      });
+    }
+  });
+  let prevConnected: boolean | null = null;
+  runtimeSup.onState((s) => {
+    if (prevConnected === s.connected) return;
+    // 首拍只记基线：启动时的初连不算事件
+    if (prevConnected !== null) {
+      systemLogs.emit({
+        level: s.connected ? 'info' : 'warn',
+        category: 'host',
+        code: s.connected ? 'host.connected' : 'host.disconnected',
+        title: s.connected ? 'Runtime Host 已连接' : 'Runtime Host 连接断开',
+        meta: { phase: s.phase },
+      });
+    }
+    prevConnected = s.connected;
+  });
+}
+
+function sessionLabelOf(
+  sess: { sessionId: string; title: string | null } | undefined,
+  inst: { harnessSessionId?: string } | null,
+  instanceId: string,
+): string {
+  if (sess?.title) return `「${sess.title}」`;
+  return sess?.sessionId ?? inst?.harnessSessionId ?? instanceId;
+}
 
 /** 启动装配的引擎/管线族（boot.ts 拆出；编排/扩展/RPG 引擎、清扫器与 hook 管道）。 */
 export interface DaemonEnginesDeps {
@@ -97,6 +164,7 @@ export interface DaemonEnginesDeps {
   sideQuestions: SideQuestionRepository;
   sideQuestionDeps: SideQuestionDeps;
   dashboardRate: DashboardRateCache;
+  systemLogs?: SystemLogStore;
   sessionWatches: SessionWatchRepository;
   uploads: UploadRepository;
   watchEngine: WatchEngine;
@@ -427,6 +495,7 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
         return messageDeliverer.closePane(sessionId);
       },
       log: (message) => console.log(`[weave] memory-pressure: ${message}`),
+      onSystemEvent: (event) => deps.systemLogs?.emit(event),
       onChange: () => {
         dataBus.emit({ key: 'sessions' });
         void terminalRefresher?.refreshNow();
@@ -465,6 +534,14 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   runtimeSup.onEvent((frame) => {
     if (frame.type === 'instance.exited' || frame.type === 'instance.error') reviverHandle.kick();
   });
+  if (deps.systemLogs) {
+    startSystemLogFeed({
+      systemLogs: deps.systemLogs,
+      runtimeSup,
+      agentInstances,
+      sessions: hookSessions,
+    });
+  }
   runtimeSup.onHostReady(() => reviverHandle.kick(1_000));
   // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
   startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);

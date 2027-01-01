@@ -1116,6 +1116,8 @@ web 分块唯一实现 = `SessionList` 的 `groupByTerminal`（同屏会话聚�
 - **浏览器侧缓存**（`localStorage` 键 `weave.dashboard.v1`，5 秒节流写）：存最近一小时的桶 + 总量，**24h 过期**、每次落图顺手裁掉窗口外的桶（过期/损坏/超配额一律当没有）；刷新页面先拿缓存直接开画，服务端块到了就地覆盖、增量到了就地更新——服务端不必为「刚打开」多算一遍。**不落盘**：服务端只有进程内桶（24h 上限 8,640 个，节流清理），仪表盘不新增任何表或文件，磁盘不会因此增长。
 - **偏移量**：传输层沿用 §9 的帧编号 + `?since=` 补发，断线重连能续上；仪表盘帧与其它 hook 帧同一套序号，不另造协议。
 
+**系统关键日志（`daemon/system-log.ts` 的 `SystemLogStore`）**：与事件速率同卡呈现的「系统事件」数据源。仅保留 24h：内存里按小时聚合各级别计数（`buckets`）+ 最近 500 条明细，同 `code` + 对象（sessionId / projectId）60s 内合并成一条带 `count`（×N）；异步按小时写 `<cache>/logs/system/system-YYYY-MM-DDTHH.jsonl`（UTC 小时名），启动载入近 24h 并清过期文件。查询端点 `GET /system-logs?window=1h|6h|24h`（默认 1h，每小时分桶、明细最多 200 条、每请求只读内存，不扫库）；新事件 / 合并更新经 hookBus 的 `system.log` 帧走既有 `/events` 单通道推送，前端 `SystemEventsCard` 首次/切窗 `GET` 一次，此后 SSE 帧就地并入 `applySystemLogFrame`（不轮询、不新增 EventSource）。当前埋点：内存压力（`memory.low` / `memory.recovered` / `session.evicted` / `session.evict_failed`，`hooks/session-memory-pressure.ts` 的 `onSystemEvent`）、Runtime Host 连接/断连与会话实例退出/出错（`daemon/boot-engines.ts` 的 `startSystemLogFeed`）。
+
 web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChart` + `GridComponent` + `TooltipComponent` + `CanvasRenderer`），独立 chunk、只在仪表盘挂载时加载；`animation:false`，每次帧只 `setOption({xAxis:{data}, series:[{data}]})`；容器尺寸变化用 `ResizeObserver`；轴标签按容器宽度抽稀（窄屏每 10 分钟、桌面每 5 分钟）。
 
 ## §19 回合完成判定（classify handler · 已退役 2026-10-23）
