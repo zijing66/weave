@@ -459,3 +459,23 @@ describe('latestBySessionTypes', () => {
     }
   });
 });
+
+describe('SessionRepository 列表不设行数上限', () => {
+  it('超过 200 行时全部返回（最老的会话不因上限消失）', () => {
+    const d = db();
+    try {
+      const [p1] = projectIds(d, ['/p1']);
+      const sessions = new SessionRepository(d);
+      for (let i = 0; i < 205; i += 1) {
+        sessions.touch(`s${String(i).padStart(3, '0')}`, p1!, new Date(Date.UTC(2027, 0, 1, 0, 0, i)).toISOString());
+      }
+      expect(sessions.list()).toHaveLength(205);
+      const rows = sessions.listWithCounts(p1);
+      expect(rows).toHaveLength(205);
+      expect(rows[0]!.sessionId).toBe('s204');
+      expect(rows.at(-1)!.sessionId).toBe('s000');
+    } finally {
+      d.close();
+    }
+  });
+});

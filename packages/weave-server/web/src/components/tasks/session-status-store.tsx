@@ -45,7 +45,7 @@ import {
 } from './session-status';
 
 interface SessionStatusValue {
-  /** 全量会话（daemon 侧最近 200，created_at 倒序）；null = 首次加载中。
+  /** 全量会话（created_at 倒序）；null = 首次加载中。
    *  默认查询不含「已收纳」区——那批行只在列表展开时经 `loadArchived` 进账。 */
   sessions: SessionRow[] | null;
   /** 「已收纳」分区成员（服务端判据 `?archive=only` 拉回来的那批）：列表据此折叠。 */
@@ -57,7 +57,7 @@ interface SessionStatusValue {
   /** 已收纳分区展开态（会话列表与 `#` 引用选择器共用同一份）。 */
   archivedOpen: boolean;
   setArchivedOpen: (open: boolean) => void;
-  /** 全量派发窗口（最近 200）——任务视图分组/待派发区复用同一份。 */
+  /** 全量派发窗口——任务视图分组/待派发区复用同一份。 */
   dispatches: HookDispatch[];
   /** sessionId → 状态。 */
   statuses: Map<string, SessionStatus>;

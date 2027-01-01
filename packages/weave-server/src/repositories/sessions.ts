@@ -60,7 +60,7 @@ export class SessionRepository {
     return row ? toSession(row) : undefined;
   }
 
-  /** 仪表盘用：会话总数不受列表 200 上限影响。 */
+  /** 仪表盘用：会话总数。 */
   countAll(): number {
     return Number(
       (this.db.prepare('SELECT COUNT(*) AS n FROM sessions').get() as { n: number }).n,
@@ -72,20 +72,20 @@ export class SessionRepository {
     const scope = scopeProjectsFilter('project_id');
     if (projectId === undefined) {
       const rows = this.db
-        .prepare(`SELECT * FROM sessions WHERE 1=1${scope.sql} ORDER BY created_at DESC LIMIT 200`)
+        .prepare(`SELECT * FROM sessions WHERE 1=1${scope.sql} ORDER BY created_at DESC`)
         .all(...scope.params);
       return rows.map(toSession);
     }
     if (!projectInScope(projectId)) return [];
     const rows = this.db
       .prepare(
-        'SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at DESC LIMIT 200',
+        'SELECT * FROM sessions WHERE project_id = ? ORDER BY created_at DESC',
       )
       .all(projectId);
     return rows.map(toSession);
   }
 
-  /** 全部会话 id（tracker seed 重放用；不受列表 200 行上限约束）。 */
+  /** 全部会话 id（tracker seed 重放用）。 */
   allSessionIds(): string[] {
     const scope = scopeProjectsFilter('project_id');
     const rows = this.db
@@ -140,7 +140,9 @@ export class SessionRepository {
    * 计数不过滤项目（会话可能有跨项目事件），与事件链的 sessionId-only 语义一致。
    *
    * `sessionIds` = 只算这几行（增量补丁用）：事件只会改动它自己那条会话的
-   * 「最新事件 / 回合开合」判据，没必要为了一条事件把 200 行全部重算一遍。
+   * 「最新事件 / 回合开合」判据，没必要为了一条事件把全部行重算一遍。
+   * 不设 SQL 行数上限——列表按归档分区由路由层裁，上限会按 created_at 把
+   * 最老的活跃会话连同归档行一起截掉（旧 200 上限的根因）。
    */
   listWithCounts(projectId?: number, sessionIds?: readonly string[]): SessionRow[] {
     if (projectId !== undefined && !projectInScope(projectId)) return [];
@@ -177,7 +179,7 @@ export class SessionRepository {
     }
     const rows = this.db
       .prepare(
-        `SELECT s.*, COALESCE(p.superagent, 0) AS project_superagent FROM sessions s LEFT JOIN projects p ON p.id = s.project_id${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC LIMIT 200`,
+        `SELECT s.*, COALESCE(p.superagent, 0) AS project_superagent FROM sessions s LEFT JOIN projects p ON p.id = s.project_id${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY s.created_at DESC`,
       )
       .all(...params);
     if (rows.length === 0) return [];
