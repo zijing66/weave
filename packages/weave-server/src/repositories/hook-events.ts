@@ -260,6 +260,31 @@ export class HookEventRepository {
     return out;
   }
 
+  /** seed 补采：某会话最新一条 Stop/SubagentStop（session_crons 声明性快照）。
+   *  最近 50 条窗口可能被长回合的工具事件撑满，快照落在窗外——单独按索引取。 */
+  latestStopSnapshot(sessionId: string): SeedEventRow | null {
+    const stmt = this.db.prepare(
+      `SELECT id, source, payload, created_at FROM hook_events
+       WHERE session_id = ? AND event_type = ?
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+    );
+    let best: { id: number; source: string; payload: string; created_at: string } | undefined;
+    for (const type of ['Stop', 'SubagentStop']) {
+      const row = stmt.get(sessionId, type) as
+        | { id: number; source: string; payload: string; created_at: string }
+        | undefined;
+      if (row && (!best || row.id > best.id)) best = row;
+    }
+    if (!best) return null;
+    let payload: NormalizedHookPayload | null = null;
+    try {
+      payload = JSON.parse(best.payload) as NormalizedHookPayload;
+    } catch {
+      payload = null;
+    }
+    return { source: String(best.source), payload, createdAt: String(best.created_at) };
+  }
+
   listByProject(projectId: number, limit = 100): HookEventRow[] {
     return this.db
       .prepare(

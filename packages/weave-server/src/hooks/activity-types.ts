@@ -104,7 +104,7 @@ export interface ActivityEventInput {
 
 export interface ActivityTrackerDeps {
   sessions: Pick<SessionRepository, 'allSessionIds' | 'getBySessionId' | 'getByTitle'>;
-  hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions'>;
+  hookEvents: Pick<HookEventRepository, 'listBySession' | 'recentBySessions' | 'latestStopSnapshot'>;
 }
 
 /** seed 重放窗口（每会话最近事件条数：spawn→stop 之间事件少，窗口管住的是

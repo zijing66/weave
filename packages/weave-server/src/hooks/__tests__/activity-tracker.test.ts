@@ -451,6 +451,35 @@ describe('ActivityTracker 状态机', () => {
     expect(fresh.messagesOf(SESSION)).toMatchObject([{ direction: 'out', peer: 'peer-x', ok: false }]);
   });
 
+  it('seedFromDb：长回合把 Stop 挤出 50 条窗口后仍从最新 Stop 快照恢复 crons', async () => {
+    const events = new HookEventRepository(db);
+    events.insert({
+      projectId: 1,
+      source: 'claude',
+      eventType: 'Stop',
+      sessionId: SESSION,
+      payload: JSON.stringify(
+        payload({
+          eventType: 'Stop',
+          raw: { session_crons: [{ id: 'c60', schedule: '* * * * *', recurring: true, prompt: 'every minute' }] },
+        }),
+      ),
+    });
+    for (let i = 0; i < 60; i++) {
+      events.insert({
+        projectId: 1,
+        source: 'claude',
+        eventType: 'PostToolUse',
+        sessionId: SESSION,
+        payload: JSON.stringify(payload({ toolName: 'Read', toolInput: { file_path: `/f${i}` } })),
+      });
+    }
+    const fresh = new ActivityTracker({ sessions: new SessionRepository(db), hookEvents: events });
+    await fresh.seedFromDb();
+    expect(fresh.cronsOf(SESSION)).toHaveLength(1);
+    expect(fresh.cronsOf(SESSION)[0]!.cron.id).toBe('c60');
+  });
+
   it('forgetSession 清五账', () => {
     feed({
       payload: payload({ toolName: 'SendMessage', toolInput: { to: 'p', message: 'x' }, toolResponse: { success: true } }),

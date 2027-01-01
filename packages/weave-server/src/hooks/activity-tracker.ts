@@ -50,6 +50,13 @@ export type {
  *
  * daemon 重启由 seedFromDb 按最近事件窗口重放重建。
  */
+function sessionCronsOf(raw: { session_crons?: unknown } | null | undefined): SessionCronFact[] | undefined {
+  if (!Array.isArray(raw?.session_crons)) return undefined;
+  return (raw.session_crons as SessionCronFact[]).filter(
+    (x) => x && typeof x.id === 'string' && typeof x.schedule === 'string' && typeof x.prompt === 'string',
+  );
+}
+
 export class ActivityTracker {
   /** sessionId → agentId → 账。 */
   private readonly agents = new Map<string, Map<string, TrackedAgent>>();
@@ -415,24 +422,17 @@ export class ActivityTracker {
       (await this.deps.hookEvents.recentBySessions(this.deps.sessions.allSessionIds(), SEED_WINDOW));
     let n = 0;
     for (const [sessionId, list] of rows) {
+      let sawStop = false;
       for (const row of list) {
         const payload = row.payload;
+        if (payload?.eventType === 'Stop' || payload?.eventType === 'SubagentStop') sawStop = true;
         const raw = payload?.raw as { background_tasks?: unknown; session_crons?: unknown; prompt?: unknown } | null;
         const backgroundTasks = Array.isArray(raw?.background_tasks)
           ? (raw!.background_tasks as BackgroundTaskFact[]).filter(
               (x) => x && typeof x.id === 'string' && typeof x.status === 'string',
             )
           : undefined;
-        const sessionCrons = Array.isArray(raw?.session_crons)
-          ? (raw!.session_crons as SessionCronFact[]).filter(
-              (x) =>
-                x &&
-                typeof x === 'object' &&
-                typeof x.id === 'string' &&
-                typeof x.schedule === 'string' &&
-                typeof x.prompt === 'string',
-            )
-          : undefined;
+        const sessionCrons = sessionCronsOf(raw);
         this.onEvent({
           sessionId,
           payload,
@@ -440,6 +440,20 @@ export class ActivityTracker {
           sessionCrons,
           at: row.createdAt,
         });
+      }
+      // 长回合把最近 50 条撑满时窗口里没有 Stop：单独取最新一条快照补 crons 账
+      //（声明性全集只认最新那条，不能从窗外旧快照挤出来）。
+      if (!sawStop) {
+        const snapshot = this.deps.hookEvents.latestStopSnapshot(sessionId);
+        const crons = sessionCronsOf(
+          snapshot?.payload?.raw as { session_crons?: unknown } | null | undefined,
+        );
+        if (snapshot && crons) {
+          this.crons.set(
+            sessionId,
+            crons.map((cron) => ({ cron, observedAt: snapshot.createdAt })),
+          );
+        }
       }
       n++;
       if (n % chunkSize === 0) await new Promise<void>((resolve) => setImmediate(resolve));

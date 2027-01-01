@@ -684,13 +684,13 @@ hook 域**没有**中断事件（45 次 ESC 实测里 41 次连 Stop 都不发�
 
 ### 会话自动拉起的判据
 
-`hooks/session-reviver.ts`：启动 60s 后首轮、之后每 5 分钟一拍，把「非正常结束」（回合开着 + 进程已死）的浏览器内终端会话 resume 回 Runtime Host——拉起即止，不重发被打断的回合。**手动终止的一律不拉**，三条判据各管一种：
+`hooks/session-reviver.ts`：启动 60s 后首轮、之后每 5 分钟一拍，把「非正常结束」（回合开着 + 进程已死）或「带活跃定时任务」的浏览器内终端会话 resume 回 Runtime Host——拉起即止，不重发被打断的回合。另订阅 Runtime Host 的 `instance.exited` / `instance.error` 帧在退出时立即补拍（合并防抖）、Host 重连后补拍，并按 cron 退避时刻用 `nextWakeAt` 提前唤醒（短周期任务不用等 5 分钟 tick）；扫描单飞、同一会话 `ensureOpen` 在途去重。判据分三条：
 
-- **用户关了终端**：该会话**最近一行** headless 实例不是 `exited` 才算浏览器内终端形态（`AgentInstanceRepository.unsettledBySession`）。`exited` = Runtime Host 见过它退出 = 用户关的终端，关的时候回合还开着也不拉；重启电脑后随 Host 丢失的行被对账成 `failed`，仍算形态内。不能认「有没有 unsettled 行」——那些 failed 旧行一直留着，用户之后重开又手动关掉的会话会被旧行算进去。
+- **headless 形态**：`AgentInstanceRepository.headlessBindingOf` 三态——`none` = 外部终端形态不拉；`unsettled`（活/失联/对账 `failed`，含重启留下的 `failed` 旧行）形态内；`exited`（Host 见过退出）对普通会话按「用户关的终端」不拉，崩溃与正常关闭分不清；**带活跃 cron 的会话即使最近一行 `exited` 仍救**（`exited` 是 Host 亲见的退出证据，liveness 豁免窗内判 `null` 也按死处理；外部真在跑时 liveness 给 `true` 或 `openSessionTerminal` 重复闸拦）。
 - **用户在 TUI 里停掉了回合**：`interruptedAt` 命中即不拉（设置里勾了「含手动中断」才拉）；codex 的手动中断有 `TurnAborted` 收尾事件、agy 的 `Stop` 载荷带 `terminationReason: USER_CANCELED`，回合已关，走不到这一分支。
-- **进程确实死了**：存活图判死（`pidAliveOf` 三态，判不了不拉）且最后一次活动已静默 5 分钟；同一会话拉过之后 10 分钟冷却。
+- **进程确实死了**：存活图判死（`pidAliveOf` 三态，判不了不拉）且最后一次活动已静默 5 分钟；普通会话拉过之后 10 分钟冷却。
 
-进程自己崩在终端里的（实例行 `exited`、退出码非 0）不在拉起范围：退出码分不清关窗与崩溃，`exited` 一律按手动关闭处理。带活跃定时任务的会话是另一条理由（`crons`），回合关着也会拉——定时任务要按点续命。
+进程自己崩在终端里的（实例行 `exited`、退出码非 0）不在普通拉起范围。**带活跃定时任务的会话（`crons`）是独立优先分支**：cron 账 = activity 槽 `cronsOf` 快照 + 文件面 durable cron 兜底（`sessionHasScheduledTasks`，与 sweeper / 内存压力同一份）；命中时不等 5 分钟收尾静默窗、也不被回合开着或中断标记挡住，进程一死立即续命——短周期任务（如每分钟）不会因静默窗与 5 分钟 tick 漏触发。防拉起风暴：cron 走独立退避账（`lastAttemptAt`/`strikes`/`lastSuccessAt`）：失败或拉起后 60s 内再死按 30s → 60s → 120s → … → 10 分钟指数退避；拉起成功且健康活过 60s 后 strikes 重置，下次死亡立即拉；旧版 `{revivedAt}` 账本读时自动迁移。
 - web 状态机第 7 态 `interrupted`（`deriveSessionStatus`，**压在压缩/回合逻辑之前**，进程内再比一次 `interruptedAt > freshest`——推帧可能落在本地新事件之后），展示口径同「打开」（`countSessionsByHarness` 计进「打开」、状态点取中性石板色），且**不再露停止按钮**（`canInterrupt` 排除它——这一轮已经停下来了，`turnOpen` 还挂着是它没发 Stop，不是还有活）。
 
 ### `SessionProbe` 记的其余事实
@@ -1158,7 +1158,7 @@ web 侧 ECharts 走**动态 import + 按需模块**（`echarts/core` + `LineChar
 - **渲染（2026-12-03 批改造，推翻旧 popover 形态）**：输入框工具栏按钮只做**开关 + 分色计数**（数据单点 `useSessionActivity`——按钮徽标与面板共用一份 hook，防双订阅双请求）；面板 = `activity-panel.tsx` **collapse 分组侧栏**：桌面 lg+ = 对话区右侧**同屏 flex 列**（w-80 shrink-0，压缩气泡区——挂 SessionMessages 中段壳外包的 flex 行，头部/StatuslineBar 通栏不动；Web 终端覆盖层 open 时活动列自动收起防宽度打架），<lg = 全屏 modal（portal + 蒙层 + `useBackPop` 栈式、`max-h` 百分比不用 dvh）。运行中 >0 的组默认展开、**空组不渲染**（不摆空壳）、已停止组内二级收纳。**跨会话消息行带入场动画**：发出 = 左→右滑入、收到 = 右→左滑入 + 一次淡蓝闪烁（keyframe 进 index.css 集中地；新行判据 = `useArrivalTracker` 按业务键 diff 已见集，首拍灌满不播、已见集只增不减防 SSE 全量替换重挂；`prefers-reduced-motion` 照 :622 先例 gate）。旧 popover 的定位几何（`popoverBox`/`cssRect` 那套）随形态整体退役。
 - **端点**（`routes/session-insights.ts`）：`GET /sessions/:id/activity`（合账 + `supported:false`）、`GET /sessions/:id/agents/:agentId/transcript?offset=N`（`subagentsDirOf` 判界，agentId 过 `[^A-Za-z0-9-]` 消毒）、`GET /sessions/:id/shells/:taskId/output`（null → 404）。三端点都要先过 `projectOfSession`（会话必须归属项目）。
 - **实时性**：事件账在 ingest 时就地更新（`inbox-worker` → `ActivityTracker`），`sessionActivity` 失效帧（`SnapshotRefresher` invalidateOnly 15s，只对 `turnOpen` 会话、六账全空且 jobs 指纹为空不发）兜「SubagentStop 没到但文件面变了」；前端另订阅 `event.ingested` 的 `agentId`/`spawnAgentId`/`bgShell`/`backgroundTasks`/`sentMessage` 帧即时补拉一次（**节流 1.5s**——子 agent 的工具事件很密；只认收尾帧的话，运行中的子 agent 要等它停了才出现在面板上，且出生帧到达时转录文件可能还没建，故靠后续工具事件在节流窗后补上）。
-- **daemon 重启**：`ActivityTracker.seedFromDb()` 每会话重放最近 50 条事件（`listBySession` 正序）——最后一条带 `background_tasks` 的快照即 shell/workflow 存量与状态、最后一条带 `session_crons` 的即 crons 账；messages 流水从窗口内 SendMessage/UserPromptSubmit 事件重建（长对话可能空一拍，下个收尾族自愈——agents 当年同款取舍）。shell 的 outputPath 不落账（端点现扫）。
+- **daemon 重启**：`ActivityTracker.seedFromDb()` 每会话重放最近 50 条事件（`listBySession` 正序）——最后一条带 `background_tasks` 的快照即 shell/workflow 存量与状态、最后一条带 `session_crons` 的即 crons 账；窗口里没有 Stop/SubagentStop 时（长回合工具事件撑满 50 条）单独查 `HookEventRepository.latestStopSnapshot` 取该会话最新一条快照补 crons 账（声明性全集，不能从窗外旧快照挤出来）；messages 流水从窗口内 SendMessage/UserPromptSubmit 事件重建（长对话可能空一拍，下个收尾族自愈——agents 当年同款取舍）。shell 的 outputPath 不落账（端点现扫）。
 - **入口按钮**：输入框工具栏那枚按钮上摆**正在活动的分色计数**（子 agent 蓝 / 任务琥珀 / shell 紫；判据 = `running` / `in_progress` / `running`，唯一实现 `runningCountsOf`），全为 0 时退回中性总数——用户一眼能分出「哪种在跑」，不必展开。无活动 disabled（不摆空壳）。
 
 ## §22 外发提醒通道（notify channels）

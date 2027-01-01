@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentInstanceRecord, AgentInstanceStatus, ExecutionMode } from '../runtime/protocol.js';
 
+export type HeadlessBinding = 'unsettled' | 'exited' | 'none';
+
 /**
  * agent_instances 表仓储（daemon 是唯一 writer——agent-runtime-host-design.md
  * §6.2：Host 不开第二个 SQLite 连接，所有落库都从 daemon 走）。
@@ -204,12 +206,9 @@ export class AgentInstanceRepository {
     ).map(fromRow);
   }
 
-  /** 某会话**最近一次** headless 实例是不是「没有退出记录」——会话自动拉起的形态判据。
-   *  不能只认活行：重启电脑后 daemon 一连上 Host 就把旧实例行对账成 failed（早于
-   *  拉起首轮扫描）。也不能认「有没有 unsettled 行」：那些 failed 旧行一直留着，之后
-   *  用户重开又手动关掉（新行 exited），按旧行判就会把手动关掉的会话也拉起。
-   *  exited 不算：Host 见过它退出 = 用户关的终端。 */
-  unsettledBySession(harnessSessionId: string): boolean {
+  /** 最近一次 headless 实例的绑定形态：unsettled = 未退出（活/失联/对账 failed），
+   *  exited = Host 见过它退出，none = 外部终端形态（无绑定行）。 */
+  headlessBindingOf(harnessSessionId: string): HeadlessBinding {
     const row = this.db
       .prepare(
         `SELECT status FROM agent_instances
@@ -217,7 +216,17 @@ export class AgentInstanceRepository {
          ORDER BY created_at DESC, rowid DESC LIMIT 1`,
       )
       .get(harnessSessionId) as { status?: string } | undefined;
-    return row != null && row.status !== 'exited';
+    if (row == null) return 'none';
+    return row.status === 'exited' ? 'exited' : 'unsettled';
+  }
+
+  /** 某会话**最近一次** headless 实例是不是「没有退出记录」——会话自动拉起的形态判据。
+   *  不能只认活行：重启电脑后 daemon 一连上 Host 就把旧实例行对账成 failed（早于
+   *  拉起首轮扫描）。也不能认「有没有 unsettled 行」：那些 failed 旧行一直留着，之后
+   *  用户重开又手动关掉（新行 exited），按旧行判就会把手动关掉的会话也拉起。
+   *  exited 不算（普通会话视为用户关的终端）；带定时任务的会话另按 cron 判据放行。 */
+  unsettledBySession(harnessSessionId: string): boolean {
+    return this.headlessBindingOf(harnessSessionId) === 'unsettled';
   }
 
   /** osPid 随 Host 对账刷新；harnessSessionId 不传时保原值（对账路径不冲掉 ingest 绑上的会话）。 */

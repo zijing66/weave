@@ -297,35 +297,40 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
     displace: { agentInstances, runtimeSupervisor: runtimeSup, messageDeliverer },
   });
   const backgroundWiringMark = deps.tree?.section('background-wiring', '清扫器与自动拉起装配');
+  // 带定时任务（快照 + durable 文件面兜底）：清扫器 / 内存压力 / 自动拉起共用一份。
+  const sessionHasScheduledTasks = async (row: {
+    sessionId: string;
+    harness?: SessionRow['harness'];
+    projectId?: number | null;
+  }): Promise<boolean> => {
+    if (activityTracker.cronsOf(row.sessionId).length > 0) return true;
+    if (!row.harness || !isHarness(row.harness)) return false;
+    const surface = activitySurfaceFor(row.harness);
+    if (!surface?.kinds.includes('crons')) return false;
+    const projectPath = row.projectId == null ? undefined : projects.getById(row.projectId)?.path;
+    try {
+      if (surface.sessionCrons) {
+        return (
+          (await surface.sessionCrons({ sessionId: row.sessionId, projectPath }, deps.activityFactsCache))
+            .length > 0
+        );
+      }
+      const face = await surface.sessionActivity(
+        {
+          sessionId: row.sessionId,
+          transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),
+          projectPath,
+        },
+        deps.activityFactsCache,
+      );
+      return (face?.crons?.length ?? 0) > 0;
+    } catch {
+      return true;
+    }
+  };
   // 空会话自动清理 + statusline 缓存回收：首轮 sweep 是同步重活，listen 后由
   // boot 的后台任务调用（不拦首屏）。
   const startBackgroundSweepers = (): void => {
-    const sessionHasScheduledTasks = async (row: SessionRow): Promise<boolean> => {
-      if (activityTracker.cronsOf(row.sessionId).length > 0) return true;
-      if (!row.harness || !isHarness(row.harness)) return false;
-      const surface = activitySurfaceFor(row.harness);
-      if (!surface?.kinds.includes('crons')) return false;
-      const projectPath = row.projectId == null ? undefined : projects.getById(row.projectId)?.path;
-      try {
-        if (surface.sessionCrons) {
-          return (
-            (await surface.sessionCrons({ sessionId: row.sessionId, projectPath }, deps.activityFactsCache))
-              .length > 0
-          );
-        }
-        const face = await surface.sessionActivity(
-          {
-            sessionId: row.sessionId,
-            transcriptPath: sessionProbe.transcriptPathOf(row.sessionId),
-            projectPath,
-          },
-          deps.activityFactsCache,
-        );
-        return (face?.crons?.length ?? 0) > 0;
-      } catch {
-        return true;
-      }
-    };
     startSessionSweeper({
       sessions: hookSessions,
       events: hookEvents,
@@ -430,12 +435,13 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
   };
   // 会话自动拉起（与 dev 入口同一装配点）：非正常结束 / 带定时任务的 Runtime
   // Host 会话，daemon 重启后自动 resume（外部终端形态不拉、主动中断默认不拉）。
-  startSessionReviver({
+  const reviverHandle = startSessionReviver({
     sessions: hookSessions,
     cronsOf: (id) => activityTracker.cronsOf(id),
+    hasScheduledTasks: sessionHasScheduledTasks,
     interruptedAt: (id, at) => sessionProbe.interruptedAt(id, at),
     lastMainEventAtOf: (id) => hookSessions.lastMainEventAtOf(id),
-    headlessBound: (id) => agentInstances.unsettledBySession(id),
+    headlessBindingOf: (id) => agentInstances.headlessBindingOf(id),
     ensureOpen,
     onOpening: (sessionId) =>
       hookBus.emit({
@@ -455,6 +461,11 @@ export function createDaemonEngines(deps: DaemonEnginesDeps) {
         }
       : {}),
   });
+  // 实例退出/失联即补一拍（短周期 cron 不等 5 分钟周期 tick）；Host 重连后对账完补一拍。
+  runtimeSup.onEvent((frame) => {
+    if (frame.type === 'instance.exited' || frame.type === 'instance.error') reviverHandle.kick();
+  });
+  runtimeSup.onHostReady(() => reviverHandle.kick(1_000));
   // launch 条目 Host 自启（与 dev 入口同一装配点，2026-12-10 计划 §7）。
   startLaunchAutostart({ projects, agentInstances, runtimeSupervisor: runtimeSup } as Parameters<typeof startLaunchAutostart>[0]);
   // B5 并回走合并梯（G6 前置小批；2026-11-10 裁决「并回同梯同规」）：临时

@@ -101,6 +101,19 @@ describe('AgentInstanceRepository live counting', () => {
     expect(statusOf('r4')).toBe('failed');
   });
 
+  it('headlessBindingOf：unsettled / exited / none 三态（unsettledBySession 只是它的活跃投影）', () => {
+    create('hb1', 1, 'running');
+    repo.bindSession('hb1', 'sess-hb1');
+    create('hb2', 1, 'exited');
+    repo.bindSession('hb2', 'sess-hb2');
+    create('hb3', 1, 'failed');
+    repo.bindSession('hb3', 'sess-hb3');
+    expect(repo.headlessBindingOf('sess-hb1')).toBe('unsettled');
+    expect(repo.headlessBindingOf('sess-hb2')).toBe('exited');
+    expect(repo.headlessBindingOf('sess-hb3')).toBe('unsettled');
+    expect(repo.headlessBindingOf('sess-hb-none')).toBe('none');
+  });
+
   it('unsettledBySession：活行与随 Host 丢失（对账判 failed）的行都算，exited 不算', () => {
     // 重启电脑后：旧实例行在 daemon 首连 Host 时被对账判 failed，早于拉起首轮扫描
     create('u1', 1, 'created');
