@@ -4,6 +4,8 @@ CLAUDE.md 只保留当前站立规则；带日期的定案、实测记录、用�
 
 ## 2027-01-01
 
+- **会话卡片实时画面按钮误亮修正（2027-01-01，用户「按钮不移除，只是按钮的显示状态不对。没有实时画面的时候，它也显示了，应该也是之前的误识别」）**：根因 = 预览工具判定把任何含 `playwright-cli` 文本的 Bash 命令/结果与普通工具结果都当预览调用（`which/ls/grep/git show`、读代码、帮助文本全命中），卡片按钮只凭 120s `previewActive` 显示；回归 2026-12-29 的路径误识别。修复：共享 `previewOpenHint` 改为解析 shell 命令段（引号/管道/链式）只认真正执行的 `playwright-cli`（排除 `--help/-h/--version/-V/help`，兼容 `npx/pnpm/yarn/env/timeout/winpty/sudo/cmd /c` 包装与 `cd &&`）；结果兜底只对命令类工具且非检查命令（`grep/rg/git/ls/cat/which/...`）生效，并按行首锚定 `playwright-cli` 输出或调试端口；卡片按钮与右栏「实时画面」页签统一按实际 `previewTarget` 是否存在显示/计数，`previewActive` 只负责脉动动画。
+
 - **会话引用名清洗与选择器一致性（2027-01-01，用户「你需要帮我根治，避免这种错误的写法」）**：根因是 Codex 0.174 自动把首条含 weave 引用表达式的用户消息截前 60 字写成线程名（`session_index.jsonl` 的 `thread_name` = `#acedddb7…「weave功能-1209」 你可以帮我定位…`），weave 的 `refNameOf` 取 `effectiveTitle` 再套 `#<id>「<name>」` 写出嵌套引用。修复：`cleanRefName`（`lib/hook-payload.ts`）剥离名字内嵌套引用 token、收拢空白、残余定界符降为 `『』`，`sessionLabel` 统一走它；`refNameOf` 清洗，选择器行/搜索过滤改为 `shuttleSessionLabel`（title 优先、无 title 用清洗后的宿主名）保持一致；`buildSessionChip`/`buildProjectChip` 与 `serializeDraft` 兜底清洗，空名退回裸 `#<id>`。Codex 标题读取面 `codex/titles.ts` 同步剥离 `session_index` 自动线程名里的嵌套引用（`cleanCodexThreadName`，剥空不建名回落短 id）。验证：conversation/codex titles 测试、web tsc、`GET /sessions` 活体 `effectiveTitle` 变为 `你可以帮我定位…`。
 
 ## 2026-12-31

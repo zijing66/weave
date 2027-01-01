@@ -131,6 +131,43 @@ describe('CLAUDE_TOOL_PREVIEW — 按工具类型抽取抽象展示模型', () =
     ).toBe(true);
   });
 
+  it('只读/检查命令与普通工具结果里提到 playwright-cli 不触发预览', () => {
+    const negatives: Array<Partial<ToolPreviewInput> & { toolName: string }> = [
+      { toolName: 'Bash', toolInput: { command: 'which playwright-cli 2>/dev/null' } },
+      { toolName: 'Bash', toolInput: { command: 'ls -l /c/nvm4w/nodejs/playwright-cli 2>/dev/null' } },
+      { toolName: 'Bash', toolInput: { command: 'grep -rn playwright-cli packages docs | head -20' } },
+      {
+        eventType: 'PostToolUse',
+        toolName: 'Bash',
+        toolInput: { command: 'git show HEAD -- docs/preview.md' },
+        toolResponse: { stdout: 'playwright-cli open http://x\n' },
+      },
+      { toolName: 'Bash', toolInput: { command: 'playwright-cli --help' } },
+      {
+        eventType: 'PostToolUse',
+        toolName: 'Bash',
+        toolInput: { command: 'npx playwright-cli --help' },
+        toolResponse: { stdout: 'playwright-cli - run playwright mcp commands from terminal\n' },
+      },
+      {
+        eventType: 'PostToolUse',
+        toolName: 'Read',
+        toolInput: { file_path: 'preview.ts' },
+        toolResponse: { content: 'playwright-cli open http://x --remote-debugging-port=9222' },
+      },
+    ];
+    for (const input of negatives) {
+      expect(preview(input).opensPreview, JSON.stringify(input.toolInput)).toBeUndefined();
+    }
+    for (const command of [
+      'cd /repo && playwright-cli -s=abc open http://x',
+      'FOO=1 npx -y playwright-cli open http://x',
+      'timeout 30 playwright-cli attach',
+    ]) {
+      expect(preview({ toolName: 'Bash', toolInput: { command } }).opensPreview).toBe(true);
+    }
+  });
+
   it('Bash 输出里认出 playwright-cli 也触发预览（脚本封装调用）', () => {
     expect(
       preview({

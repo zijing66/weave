@@ -12,8 +12,10 @@ import { defaultWorktreeGitExec, readWorktreeRegistry } from '../worktree.js';
 import {
   gitSummaryOf,
   peekSessionGitSummaries,
+  provisionalGitSummary,
   readSessionGitStatus,
   sessionGitRepoKey,
+  warmSessionGitSummaries,
 } from '../session-git.js';
 import { projectOfSession } from './session-insights/context.js';
 import { hooksRoot } from '../../hooks/mirror.js';
@@ -84,7 +86,7 @@ export async function handleSessionRoutes(
       if (now - (foregroundRefreshedAt.get(repoKey) ?? 0) < 2_000) continue;
       foregroundRefreshedAt.set(repoKey, now);
       const status = await readSessionGitStatus(cwd, exec, { fresh: true });
-      const summary = gitSummaryOf(status);
+      const summary = gitSummaryOf(status) ?? provisionalGitSummary(cwd);
       deps.dataBus?.emit({
         key: 'sessionGit',
         payload: { repoKey: status.repoKey ?? repoKey, summary },
@@ -282,8 +284,31 @@ export async function handleSessionRoutes(
     const worktreeRegistry = readWorktreeRegistry(deps.hooksDir ?? hooksRoot());
     const gitCwdOf = (s: { sessionId: string; projectId: number | null }): string | null =>
       worktreeRegistry[s.sessionId]?.path ?? projectInfoOf(s.projectId)?.path ?? null;
-    const gitByCwd = peekSessionGitSummaries(
-      sessions.map(gitCwdOf).filter((cwd): cwd is string => cwd !== null),
+    const worktreeBranchByCwd = new Map<string, string>();
+    for (const s of sessions) {
+      const wt = worktreeRegistry[s.sessionId];
+      if (wt && !worktreeBranchByCwd.has(wt.path)) worktreeBranchByCwd.set(wt.path, wt.branch);
+    }
+    const gitCwds = sessions
+      .map(gitCwdOf)
+      .filter((cwd): cwd is string => cwd !== null);
+    const uniqueGitCwds = [...new Set(gitCwds)];
+    const gitByCwd = peekSessionGitSummaries(uniqueGitCwds);
+    const provisionalByCwd = new Map<string, ReturnType<typeof provisionalGitSummary>>();
+    for (const cwd of uniqueGitCwds) {
+      if (!gitByCwd.has(cwd)) {
+        provisionalByCwd.set(cwd, provisionalGitSummary(cwd, worktreeBranchByCwd.get(cwd) ?? null));
+      }
+    }
+    warmSessionGitSummaries(
+      uniqueGitCwds.filter((cwd) => !gitByCwd.has(cwd)),
+      deps.worktreeGitExec ?? defaultWorktreeGitExec,
+      (cwd, repoKey, summary) => {
+        deps.dataBus?.emit({
+          key: 'sessionGit',
+          payload: { repoKey, summary: summary ?? provisionalByCwd.get(cwd) ?? null },
+        });
+      },
     );
     const turnOpenIds = sessions
       .filter((s) => s.turnOpen === true)
@@ -362,7 +387,7 @@ export async function handleSessionRoutes(
           })(),
           git: (() => {
             const cwd = gitCwdOf(s);
-            return cwd ? (gitByCwd.get(cwd) ?? null) : null;
+            return cwd ? (gitByCwd.get(cwd) ?? provisionalByCwd.get(cwd) ?? null) : null;
           })(),
           // 已中断（转录最后一条标记晚于最后一条主回合事件）：只有「看着还在跑」的会话才现算
           interruptedAt: snap?.interruptedAt ?? null,
@@ -454,7 +479,7 @@ export async function handleSessionRoutes(
     const status = await readSessionGitStatus(cwd, deps.worktreeGitExec ?? defaultWorktreeGitExec, {
       fresh: true,
     });
-    const summary = gitSummaryOf(status);
+    const summary = gitSummaryOf(status) ?? provisionalGitSummary(cwd);
     if (status.repoKey) {
       deps.dataBus?.emit({ key: 'sessionGit', payload: { repoKey: status.repoKey, summary } });
     }

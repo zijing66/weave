@@ -3,7 +3,13 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseGitStatusOutput, readSessionGitStatus } from '../session-git.js';
+import {
+  parseGitStatusOutput,
+  provisionalGitSummary,
+  readGitHeadState,
+  readSessionGitStatus,
+  resetSessionGitCacheForTest,
+} from '../session-git.js';
 
 const hasGit = (() => {
   try {
@@ -27,6 +33,7 @@ const git = (args: string[], cwd: string): string =>
 
 const dirs: string[] = [];
 afterEach(() => {
+  resetSessionGitCacheForTest();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -66,6 +73,44 @@ describe('session git status', () => {
     const status = parseGitStatusOutput('## HEAD (no branch)\0');
     expect(status).toMatchObject({ branch: null, detached: true, clean: true });
     expect(status.counts.total).toBe(0);
+  });
+
+  it.skipIf(!hasGit)('reads branch/detached from HEAD and builds provisional summary', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-session-head-'));
+    dirs.push(root);
+    git(['init', '-b', 'main'], root);
+    git(['config', 'user.email', 'test@example.invalid'], root);
+    git(['config', 'user.name', 'weave-test'], root);
+    writeFileSync(path.join(root, 'a.txt'), 'a\n');
+    git(['add', '-A'], root);
+    git(['commit', '-qm', 'init'], root);
+    expect(readGitHeadState(root)).toEqual({ branch: 'main', detached: false });
+    expect(provisionalGitSummary(root)).toMatchObject({
+      branch: 'main',
+      detached: false,
+      pending: true,
+      clean: true,
+    });
+    git(['checkout', '-q', '--detach'], root);
+    expect(readGitHeadState(root)).toEqual({ branch: null, detached: true });
+    expect(provisionalGitSummary(root)).toMatchObject({ branch: null, detached: true, pending: true });
+  });
+
+  it.skipIf(!hasGit)('falls back to HEAD when git status omits the branch header', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'weave-session-fallback-'));
+    dirs.push(root);
+    git(['init', '-b', 'main'], root);
+    git(['config', 'user.email', 'test@example.invalid'], root);
+    git(['config', 'user.name', 'weave-test'], root);
+    writeFileSync(path.join(root, 'a.txt'), 'a\n');
+    git(['add', '-A'], root);
+    git(['commit', '-qm', 'init'], root);
+    const status = await readSessionGitStatus(
+      root,
+      async () => ({ code: 0, stdout: ' M a.txt\0', stderr: '' }),
+      { fresh: true },
+    );
+    expect(status).toMatchObject({ available: true, branch: 'main', detached: false, clean: false });
   });
 
   it.skipIf(!hasGit)('reads real repository status including untracked files', async () => {

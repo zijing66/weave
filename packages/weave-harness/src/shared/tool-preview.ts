@@ -49,11 +49,180 @@ export function toolResultTextOf(input: ToolPreviewInput): string | null {
   return null;
 }
 
+const SHELL_INSPECTORS = new Set([
+  'grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack', 'git', 'cat', 'head', 'tail', 'ls', 'dir',
+  'which', 'where', 'echo', 'printf', 'sed', 'awk', 'find', 'stat', 'file', 'wc', 'sort',
+  'uniq', 'cut', 'type', 'test', 'readlink', 'realpath', 'tree', 'env',
+]);
+
+const SHELL_NOOPS = new Set(['cd', 'pushd', 'popd', 'set', 'export', 'true', 'false']);
+
+function shellSegments(command: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote) {
+      cur += ch;
+      if (ch === quote && command[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '\n' || ch === ';') {
+      out.push(cur);
+      cur = '';
+      continue;
+    }
+    if ((ch === '&' && command[i + 1] === '&') || (ch === '|' && command[i + 1] === '|')) {
+      out.push(cur);
+      cur = '';
+      i += 1;
+      continue;
+    }
+    if (ch === '|') {
+      out.push(cur);
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+function shellWords(segment: string): string[] {
+  const words: string[] = [];
+  let cur = '';
+  let quote: string | null = null;
+  let pending = false;
+  for (const ch of segment) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      pending = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      pending = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (pending) {
+        words.push(cur);
+        cur = '';
+        pending = false;
+      }
+      continue;
+    }
+    cur += ch;
+    pending = true;
+  }
+  if (pending) words.push(cur);
+  return words;
+}
+
+const baseName = (word: string): string => word.split(/[\\/]/).pop()?.toLowerCase() ?? '';
+
+function isPlaywrightCliBin(word: string): boolean {
+  const base = baseName(word);
+  return base === 'playwright-cli' || base === 'playwright-cli.cmd' || base === 'playwright-cli.exe' || base === 'playwright-cli.js';
+}
+
+function playwrightCliState(command: string): 'run' | 'help' | null {
+  let sawHelp = false;
+  let sawRun = false;
+  for (const segment of shellSegments(command)) {
+    const words = shellWords(segment);
+    let i = 0;
+    while (i < words.length) {
+      const word = words[i]!;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
+        i += 1;
+        continue;
+      }
+      const base = baseName(word);
+      if (isPlaywrightCliBin(word)) {
+        const rest = words.slice(i + 1);
+        const help =
+          rest.length === 0 ||
+          rest.some((a) => /^(?:--help|-h|--version|-V)$/.test(a)) ||
+          /^help$/i.test(rest[0]!);
+        if (help) sawHelp = true;
+        else sawRun = true;
+        break;
+      }
+      if (base === 'npx' || base === 'pnpx' || base === 'bunx') {
+        i += 1;
+        while (words[i]?.startsWith('-')) i += 1;
+        continue;
+      }
+      if (base === 'pnpm' || base === 'yarn' || base === 'npm') {
+        i += 1;
+        if (words[i] === 'exec' || words[i] === 'dlx') i += 1;
+        while (words[i]?.startsWith('-')) i += 1;
+        continue;
+      }
+      if (base === 'env') {
+        i += 1;
+        while (words[i]?.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] ?? '')) i += 1;
+        continue;
+      }
+      if (base === 'timeout') {
+        i += 2;
+        continue;
+      }
+      if (base === 'winpty' || base === 'nohup' || base === 'exec' || base === 'command' || base === 'sudo') {
+        i += 1;
+        while (words[i]?.startsWith('-')) i += 1;
+        continue;
+      }
+      if (base === 'cmd' && /^\/c$/i.test(words[i + 1] ?? '')) {
+        i += 2;
+        continue;
+      }
+      break;
+    }
+  }
+  if (sawRun) return 'run';
+  return sawHelp ? 'help' : null;
+}
+
+function isShellInspectionCommand(command: string): boolean {
+  let meaningful = 0;
+  for (const segment of shellSegments(command)) {
+    const words = shellWords(segment);
+    let i = 0;
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!)) i += 1;
+    if (i >= words.length) continue;
+    const base = baseName(words[i]!);
+    if (!base || SHELL_NOOPS.has(base)) continue;
+    meaningful += 1;
+    if (!SHELL_INSPECTORS.has(base)) return false;
+  }
+  return meaningful > 0;
+}
+
 export function previewOpenHint(toolName: string, skill?: string, command?: string, result?: string): boolean {
   if (/computer|cua_repl/i.test(toolName) || toolName.startsWith('mcp__playwright__')) return true;
   if (skill && /playwright/i.test(skill)) return true;
-  if (command && /(^|[^.\w-])playwright-cli(?=\s|$)/.test(command)) return true;
-  if (result && /(^|[^.\w-])playwright-cli(?=\s|$)|--remote-debugging-port=\d+/.test(result)) return true;
+  const cli = command ? playwrightCliState(command) : null;
+  if (cli === 'run') return true;
+  if (
+    command &&
+    result &&
+    cli !== 'help' &&
+    !isShellInspectionCommand(command) &&
+    (/^[ \t]*(?:\[[^\]\n]+\][ \t]*|[$>›][ \t]*)?(?:npx[ \t]+)?playwright-cli(?:[ \t]|$)/m.test(result) ||
+      /(?:^|\s)--remote-debugging-port=\d+(?=\s|$)/m.test(result))
+  ) {
+    return true;
+  }
   return false;
 }
 

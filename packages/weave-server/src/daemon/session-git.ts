@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { defaultWorktreeGitExec, type WorktreeGitExec } from './worktree.js';
 
 export type GitChangeKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
@@ -31,6 +33,8 @@ export interface SessionGitSummary {
   clean: boolean;
   counts: GitStatusCounts;
   checkedAt: string;
+  /** 仅有分支、状态尚未读到的临时快照（列表现算，随后由 sessionGit 推送补齐）。 */
+  pending?: boolean;
 }
 
 const CONFLICT_CODES = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
@@ -112,10 +116,72 @@ export function gitSummaryOf(status: SessionGitStatus): SessionGitSummary | null
 
 const cache = new Map<string, { at: number; status: SessionGitStatus }>();
 const inflight = new Map<string, Promise<SessionGitStatus>>();
+const warming = new Set<string>();
 
 export function resetSessionGitCacheForTest(): void {
   cache.clear();
   inflight.clear();
+  warming.clear();
+}
+
+export interface GitHeadState {
+  branch: string | null;
+  detached: boolean;
+}
+
+/** 同步读工作区 HEAD（跨平台 fs，不启 git）：无仓 / 读不到返回 null。 */
+export function readGitHeadState(cwd: string): GitHeadState | null {
+  try {
+    let dir = path.resolve(cwd);
+    for (;;) {
+      const dotGit = path.join(dir, '.git');
+      let gitDir: string | null = null;
+      try {
+        const st = statSync(dotGit);
+        if (st.isDirectory()) gitDir = dotGit;
+        else if (st.isFile()) {
+          const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+          if (match) gitDir = path.resolve(dir, match[1]!.trim());
+        }
+      } catch {
+        // 继续向父目录找
+      }
+      if (gitDir) {
+        const head = readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+        if (head.startsWith('ref:')) {
+          const ref = head.slice(4).trim();
+          const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+          return { branch: branch || null, detached: false };
+        }
+        if (/^[0-9a-f]{40,64}$/i.test(head)) return { branch: null, detached: true };
+        return null;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  } catch {
+    return null;
+  }
+}
+
+export function provisionalGitSummary(
+  cwd: string,
+  knownBranch?: string | null,
+): SessionGitSummary | null {
+  const head = readGitHeadState(cwd);
+  const detached = head?.detached === true;
+  const branch = detached ? null : (head?.branch ?? (knownBranch?.trim() || null));
+  if (!detached && !branch) return null;
+  return {
+    repoKey: sessionGitRepoKey(cwd),
+    branch,
+    detached,
+    clean: true,
+    counts: emptyCounts(),
+    checkedAt: new Date().toISOString(),
+    pending: true,
+  };
 }
 
 function cacheKeyOf(cwd: string): string {
@@ -149,7 +215,12 @@ async function readGitStatus(
         checkedAt: new Date().toISOString(),
       };
     }
-    return parseGitStatusOutput(res.stdout);
+    const parsed = parseGitStatusOutput(res.stdout);
+    if (parsed.branch || parsed.detached) return parsed;
+    const head = readGitHeadState(cwd);
+    if (head?.detached) return { ...parsed, branch: null, detached: true };
+    if (head?.branch) return { ...parsed, branch: head.branch };
+    return parsed;
   } catch (e) {
     return {
       available: false,
@@ -219,6 +290,28 @@ export function peekSessionGitSummaries(
     if (summary) out.set(cwd, summary);
   }
   return out;
+}
+
+export function warmSessionGitSummaries(
+  cwds: readonly string[],
+  exec: WorktreeGitExec = defaultWorktreeGitExec,
+  onSummary?: (cwd: string, repoKey: string, summary: SessionGitSummary | null) => void,
+): void {
+  for (const cwd of new Set(cwds)) {
+    const key = cacheKeyOf(cwd);
+    if (cache.has(key) || warming.has(key)) continue;
+    warming.add(key);
+    void readSessionGitStatus(cwd, exec)
+      .then((status) => {
+        onSummary?.(cwd, status.repoKey ?? key, gitSummaryOf(status));
+      })
+      .catch(() => {
+        onSummary?.(cwd, key, null);
+      })
+      .finally(() => {
+        warming.delete(key);
+      });
+  }
 }
 
 export async function gitSummariesFor(

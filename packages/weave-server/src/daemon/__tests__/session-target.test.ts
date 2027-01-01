@@ -172,7 +172,14 @@ describe('派单前项目归属核验', () => {
     const refreshed = await call('POST', `/sessions/${TARGET}/git-status/refresh`);
     expect(refreshed.status).toBe(200);
     expect(refreshed.body).toMatchObject({ available: true, branch: 'feature' });
-    expect(emit).toHaveBeenCalledTimes(2);
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        key: 'sessionGit',
+        payload: expect.objectContaining({
+          summary: expect.objectContaining({ branch: 'feature' }),
+        }),
+      }),
+    );
     expect(targetProjectId).toBeGreaterThan(0);
   });
 

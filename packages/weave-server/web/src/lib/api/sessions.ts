@@ -24,6 +24,7 @@ export interface SessionGitSummary {
   clean: boolean;
   counts: GitStatusCounts;
   checkedAt: string;
+  pending?: boolean;
 }
 
 export interface SessionGitStatus extends SessionGitSummary {

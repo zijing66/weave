@@ -43,7 +43,7 @@ import { hasUpdateOf, prefetchConvCache, webTerminalAvailabilityOf } from './con
 import { SessionStatusIcon } from './SessionStatusIcon';
 import { messageSignalOf, messageSignalTooltip, modelDisplayOf } from './session-list-model';
 import { SessionGitBadge, SessionResourceChip, ShareBadgeMenu, WorktreeBadge } from './session-row-extras';
-import { requestPreviewTab, useSessionPreviewActive } from '@/components/preview/session-preview-store';
+import { requestPreviewTab, useSessionPreviewActive, useSessionPreviewTarget } from '@/components/preview/session-preview-store';
 
 /** 行内动作按钮（常显示、20×20 正方形描边——与项目卡按钮同款视觉）。 */
 const ACTION_BTN =
@@ -140,6 +140,7 @@ function SessionRowCardInner({
 }) {
   const t = useT();
   const previewActive = useSessionPreviewActive(s.sessionId);
+  const previewTarget = useSessionPreviewTarget(s.sessionId);
   const modelLabel = modelDisplayOf(
     s,
     s.harness ? (modelCatalog[s.harness] ?? []) : [],
@@ -259,8 +260,8 @@ function SessionRowCardInner({
                     {sessionLabel(s.title, s.sessionId)}
                   </span>
                 </Tooltip>
-                {previewActive && (
-                  <Tooltip label={t('tasks.previewLive')}>
+                {previewTarget && (
+                  <Tooltip label={previewActive ? t('tasks.previewLive') : t('preview.open')}>
                     <button
                       type="button"
                       aria-label={t('preview.open')}
@@ -271,7 +272,7 @@ function SessionRowCardInner({
                       }}
                       className="inline-flex h-5 shrink-0 items-center justify-center rounded border border-sky-400/40 bg-sky-500/10 px-1.5 text-sky-300 transition-colors hover:bg-sky-500/20"
                     >
-                      <MonitorPlay className="h-3 w-3 animate-pulse" />
+                      <MonitorPlay className={cn('h-3 w-3', previewActive && 'animate-pulse')} />
                     </button>
                   </Tooltip>
                 )}

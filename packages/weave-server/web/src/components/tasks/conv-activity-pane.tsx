@@ -11,7 +11,7 @@ import { ConvWidgetPane } from './conv-widget-pane';
 import { OutputsPanel } from './outputs-panel';
 import { useSessionArtifacts } from './use-session-artifacts';
 import { SessionPreviewPane } from '@/components/preview/SessionPreviewPane';
-import { useSessionPreviewActive, useSessionPreviewTarget } from '@/components/preview/session-preview-store';
+import { useSessionPreviewTarget } from '@/components/preview/session-preview-store';
 import type { WidgetToolTab } from './conv-model';
 import type { ActivityPhase } from './use-session-activity';
 
@@ -68,7 +68,6 @@ export function ConvActivityPane({
   const outputCount = artifactsQuery.data?.items.length ?? 0;
   const previewTarget = useSessionPreviewTarget(sessionId);
   const previewCount = previewTarget ? 1 : 0;
-  const previewActive = useSessionPreviewActive(sessionId);
 
   const tabClass = (selected: boolean): string =>
     cn(
@@ -119,7 +118,7 @@ export function ConvActivityPane({
           className={tabClass(tab === 'preview')}
         >
           <span className="truncate">{t('preview.open')}</span>
-          <CountTag kind="preview" active={previewActive || previewCount > 0} count={previewCount} />
+          <CountTag kind="preview" active={previewCount > 0} count={previewCount} />
         </button>
         <Tooltip label={t('tasks.activityClose')} className="mb-1 ml-auto shrink-0">
           <button

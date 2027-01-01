@@ -218,7 +218,7 @@ export const CLAUDE_TOOL_PREVIEW: ToolPreviewSurface = {
       previewOpenHint(
         name,
         name === 'Skill' ? preview.primary : undefined,
-        name === 'Bash' ? preview.body : undefined,
+        name === 'Bash' || name === 'exec_command' ? preview.body : undefined,
         result ?? undefined,
       )
     ) {

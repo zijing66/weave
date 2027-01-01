@@ -74,7 +74,17 @@ function SessionGitStatusPopover({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [latest, setLatest] = useState<SessionGitSummary>(git);
-  const view = Date.parse(latest.checkedAt) >= Date.parse(git.checkedAt) ? latest : git;
+  const latestPending = latest.pending === true;
+  const gitPending = git.pending === true;
+  const view =
+    latestPending !== gitPending
+      ? latestPending
+        ? git
+        : latest
+      : Date.parse(latest.checkedAt) >= Date.parse(git.checkedAt)
+        ? latest
+        : git;
+  const pending = view.pending === true;
   const branchLabel = view.detached ? t('tasks.gitDetached') : gitBranchLabel(t, view.branch);
   const counts = GIT_COUNT_ORDER.map((kind) => [kind, view.counts[kind]] as const).filter(([, n]) => n > 0);
   const refresh = (): void => {
@@ -105,8 +115,9 @@ function SessionGitStatusPopover({
           </button>
         </div>
         {error && <p className="text-11 text-rose-300">{`${t('tasks.gitLoadFailed')}: ${error}`}</p>}
-        {view.clean && <p className="text-11 text-neutral-500">{t('tasks.gitClean')}</p>}
-        {!view.clean && (
+        {pending && <p className="text-11 text-neutral-500">{t('hooks.loading')}</p>}
+        {!pending && view.clean && <p className="text-11 text-neutral-500">{t('tasks.gitClean')}</p>}
+        {!pending && !view.clean && (
           <div className="flex flex-wrap gap-1">
             {counts.map(([kind, n]) => (
               <Badge key={kind} className={cn('px-1 py-0 text-9', GIT_STATUS_STYLE[kind])}>
@@ -134,6 +145,7 @@ export function SessionGitBadge({
   const t = useT();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!git) return null;
+  const pending = git.pending === true;
   const label = git.detached ? t('tasks.gitDetached') : gitBranchLabel(t, git.branch);
   return (
     <>
@@ -150,12 +162,14 @@ export function SessionGitBadge({
           <Badge
             className={cn(
               'max-w-48 gap-1',
-              git.clean ? 'bg-neutral-800/80 text-neutral-400' : 'bg-amber-900/40 text-amber-300',
+              pending || git.clean
+                ? 'bg-neutral-800/80 text-neutral-400'
+                : 'bg-amber-900/40 text-amber-300',
             )}
           >
             <GitBranch className="h-3 w-3 shrink-0" />
             <span className="min-w-0 truncate">{label}</span>
-            {!git.clean && <span className="shrink-0">{git.counts.total}</span>}
+            {!pending && !git.clean && <span className="shrink-0">{git.counts.total}</span>}
           </Badge>
         </button>
       </Tooltip>
