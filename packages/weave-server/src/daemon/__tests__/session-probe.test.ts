@@ -254,6 +254,46 @@ describe('SessionProbe', () => {
     expect(probe.currentMode('s1')).toBeNull();
   });
 
+  it('codex 模式由转录 permission_profile 归类：事件 bypassPermissions 不再直接当 YOLO', () => {
+    const file = tmpFile();
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: 'turn_context',
+        payload: {
+          approval_policy: 'never',
+          permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [] }, network: 'restricted' },
+          active_permission_profile: { id: ':read-only' },
+        },
+      }) + '\n',
+    );
+    const probe = new SessionProbe(undefined, undefined, undefined, undefined, () => 'codex');
+    probe.noteTranscript('s1', file);
+    probe.noteMode('s1', 'bypassPermissions');
+    expect(probe.currentMode('s1')).toBe('read-only');
+
+    writeFileSync(
+      file,
+      JSON.stringify({
+        type: 'turn_context',
+        payload: {
+          approval_policy: 'never',
+          permission_profile: { type: 'disabled' },
+          active_permission_profile: { id: ':danger-full-access' },
+        },
+      }) + '\n',
+    );
+    expect(probe.currentMode('s1')).toBe('yolo');
+
+    // 转录里没有 permission 事实：按审批策略给中性名，不冒充 YOLO
+    writeFileSync(file, '');
+    probe.forget('s1');
+    const fallback = new SessionProbe(undefined, undefined, undefined, undefined, () => 'codex');
+    fallback.noteTranscript('s2', file);
+    fallback.noteMode('s2', 'bypassPermissions');
+    expect(fallback.currentMode('s2')).toBe('no-approval');
+  });
+
   it('换模型落定即生效：转录还没照会新值时标签也跟着变，转录跟上后交还给它', () => {
     const file = tmpFile();
     writeFileSync(file, JSON.stringify({ type: 'assistant', message: { model: 'ftm' } }) + '\n');

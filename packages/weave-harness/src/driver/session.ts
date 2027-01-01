@@ -90,6 +90,12 @@ export interface TranscriptProbeSurface {
   interruptMarkerEndsTail?(tail: string): boolean;
   modelAt?(tail: string): string | null;
   modeAt?(tail: string): string | null;
+  /**
+   * 事件模式与转录模式合成展示模式（缺省 = 事件优先、转录兜底）。harness 若能从
+   * 转录拿到比事件更准的档位（codex：事件 permission_mode 只有 default /
+   * bypassPermissions，转录带 permission_profile + approval_policy），由此改写优先级。
+   */
+  resolveMode?(eventMode: string | null, transcriptMode: string | null): string | null;
   effortAt?(tail: string): { level: string; at: string | null } | null;
   contextTokensAt?(tail: string): number | null;
   contextWindowAt?(tail: string): number | null;

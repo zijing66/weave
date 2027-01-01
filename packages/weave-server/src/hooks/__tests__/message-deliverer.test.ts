@@ -4392,6 +4392,8 @@ describe('MessageDeliverer 裁决表', () => {
       expect(sendText.mock.calls).toEqual([['pane-1', '/model --reasoning=high']]);
       await expect(deliverer.setEffort(SESSION_ID, 'ultra')).resolves.toEqual({ ok: true });
       expect(sendText.mock.calls[1]).toEqual(['pane-1', '/model --reasoning=ultra']);
+      await expect(deliverer.setEffort(SESSION_ID, 'persistent')).resolves.toEqual({ ok: true });
+      expect(sendText.mock.calls[2]).toEqual(['pane-1', '/model --reasoning=persistent']);
     });
 
     it('setEffort 落在未建档实例上（懒建档宿主首条消息前，零事件零库行）：harness 取实例账，词表照常', async () => {

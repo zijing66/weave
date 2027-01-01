@@ -397,8 +397,9 @@ export async function handleSessionRoutes(
           // 同一个模型的**别名**（`/model` 收的那个）：网关把别名换成自家 ID，转录里
           // 只见真名；认不出 = null，前端回落显示真名。
           modelAlias: aliasOfModel(catalog[s.harness ?? ''] ?? [], model),
-          // 执行模式（事件自带的 permission_mode 优先、转录兜底）：切模式既不落转录、
-          // 也没有专门事件，故是「最后已知」。
+          // 执行模式（最后已知）：默认事件 permission_mode 优先、转录兜底；harness 可经
+          // transcript probe 的 resolveMode 改写优先级（codex 以 rollout 的
+          // permission_profile + approval_policy 为准，事件只有 default / bypassPermissions）。
           mode: light ? null : (snap?.mode ?? null),
           // 推理档位（hook 事件自带的 `effort.level`）：状态栏 `thinking` 块的事实，
           // 与模型/模式同口径（只放内存、最后已知、没上报过即 null）。
@@ -624,6 +625,21 @@ export async function handleSessionRoutes(
     if (!session) {
       sendJson(res, 404, { error: 'Session not found' });
       return true;
+    }
+    // 先停掉该会话的活实例/终端：headless 进程不杀的话，下一笔 hook 事件会把
+    // 刚删的会话行重新建出来（2027-01-01 实测：删后 12 小时被跨会话消息复活）。
+    const liveInstances = deps.agentInstances?.liveBySession(sessionId) ?? [];
+    let stopped = 0;
+    for (const inst of liveInstances) {
+      try {
+        await deps.runtimeSupervisor?.killInstance(inst.id);
+        stopped++;
+      } catch {
+        /* 实例已失联：继续收其余实例并尝试关 pane */
+      }
+    }
+    if (stopped === 0) {
+      await deps.messageDeliverer?.closePane(sessionId).catch(() => {});
     }
     const purged = purgeSession(
       {

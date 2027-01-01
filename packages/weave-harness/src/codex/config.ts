@@ -322,11 +322,13 @@ const GATEWAY: ConfigGatewaySurface = {
 };
 
 /** 权限子面：档位 = `approval_policy` × `sandbox_mode` 键值对（枚举出自
- * config-catalog.generated），user 档。推荐档 = 全部权限（never + danger-full-access）。 */
+ * config-catalog.generated），user 档。三档对齐 Codex 自带 preset（approval-presets）：
+ * Full Access = never + danger-full-access；Default/Ask for approval = on-request +
+ * workspace-write；Read Only = on-request + read-only。推荐档 = 全部权限。 */
 const PERMISSION_PAIRS: Record<string, { approval_policy: string; sandbox_mode: string }> = {
   fullAccess: { approval_policy: 'never', sandbox_mode: 'danger-full-access' },
-  sandboxedAuto: { approval_policy: 'never', sandbox_mode: 'workspace-write' },
-  readOnly: { approval_policy: 'never', sandbox_mode: 'read-only' },
+  sandboxedAuto: { approval_policy: 'on-request', sandbox_mode: 'workspace-write' },
+  readOnly: { approval_policy: 'on-request', sandbox_mode: 'read-only' },
 };
 
 const PERMISSIONS: ConfigPermissionsSurface = {
@@ -343,13 +345,13 @@ const PERMISSIONS: ConfigPermissionsSurface = {
     },
     {
       id: 'sandboxedAuto',
-      label: 'Auto-approve in workspace sandbox',
-      description: 'approval_policy=never + sandbox_mode=workspace-write.',
+      label: 'Ask for approval in workspace sandbox',
+      description: 'approval_policy=on-request + sandbox_mode=workspace-write.',
     },
     {
       id: 'readOnly',
-      label: 'Auto-approve, read-only sandbox',
-      description: 'approval_policy=never + sandbox_mode=read-only.',
+      label: 'Read only in read-only sandbox',
+      description: 'approval_policy=on-request + sandbox_mode=read-only.',
     },
   ],
 

@@ -582,7 +582,11 @@ export class SessionProbe {
       const fromDb = this.fallbackMode?.(sessionId);
       if (fromDb) this.modes.set(sessionId, fromDb);
     }
-    return this.modes.get(sessionId) ?? factMode;
+    const eventMode = this.modes.get(sessionId) ?? null;
+    const harness = this.harnessFor(sessionId);
+    const probe = harness && isHarness(harness) ? transcriptProbeFor(harness) : null;
+    if (probe?.resolveMode) return probe.resolveMode(eventMode, factMode);
+    return eventMode ?? factMode;
   }
 
   /**

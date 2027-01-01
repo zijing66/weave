@@ -296,7 +296,7 @@ describe('CODEX_CONFIG 写盘保结构（TOML 行级编辑）', () => {
 describe('CODEX_CONFIG permissions（权限子面）', () => {
   const perms = CODEX_CONFIG.permissions!;
 
-  it('档位 = approval_policy × sandbox_mode 键值对，推荐档 = 全部权限', () => {
+  it('档位 = approval_policy × sandbox_mode 键值对，对齐 Codex 自带三档', () => {
     expect(perms.file).toBe('user');
     expect(perms.recommended).toBe('fullAccess');
     const full = perms.apply({ model: 'keep' }, 'fullAccess');
@@ -305,15 +305,20 @@ describe('CODEX_CONFIG permissions（权限子面）', () => {
     expect(full.model).toBe('keep');
 
     const sandboxed = perms.apply({}, 'sandboxedAuto');
-    expect(sandboxed.approval_policy).toBe('never');
+    expect(sandboxed.approval_policy).toBe('on-request');
     expect(sandboxed.sandbox_mode).toBe('workspace-write');
+
+    const readOnly = perms.apply({}, 'readOnly');
+    expect(readOnly.approval_policy).toBe('on-request');
+    expect(readOnly.sandbox_mode).toBe('read-only');
     expect(() => perms.apply({}, 'nope')).toThrow(/未知权限档/);
   });
 
   it('current 双键联合判：对不上词表给 null', () => {
     expect(perms.current({ approval_policy: 'never', sandbox_mode: 'danger-full-access' })).toBe('fullAccess');
-    expect(perms.current({ approval_policy: 'never', sandbox_mode: 'read-only' })).toBe('readOnly');
-    expect(perms.current({ approval_policy: 'on-request', sandbox_mode: 'workspace-write' })).toBeNull();
+    expect(perms.current({ approval_policy: 'on-request', sandbox_mode: 'read-only' })).toBe('readOnly');
+    expect(perms.current({ approval_policy: 'on-request', sandbox_mode: 'workspace-write' })).toBe('sandboxedAuto');
+    expect(perms.current({ approval_policy: 'never', sandbox_mode: 'read-only' })).toBeNull();
     expect(perms.current({ approval_policy: 'never' })).toBeNull();
     expect(perms.current({})).toBeNull();
   });

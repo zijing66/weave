@@ -49,6 +49,7 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 
 ### 修复
 
+- **删会话时停止活实例/终端（防止会话被 hook 事件复活）**：`DELETE /sessions/:id` 先杀绑定该会话的活 headless 实例（`killInstance`），没有活 headless 实例时对既有终端 pane 调 `closePane` 兜底，再清会话数据；此前删会话只清库，Runtime Host 里的 Agent 进程继续运行，下一条 hook 事件（如跨会话消息的 `UserPromptSubmit`）会把刚删的会话行重新建出来（2027-01-01 实测旧误派会话删后 12 小时被跨会话消息复活）。
 - **Markdown 两位数有序列表序号左侧被裁切**：统一加大所有 Markdown 预览器的有序列表左缩进——共享 `AssistantMarkdown`（对话气泡/输出预览/AI 助手/旁路问答/路径卡片）`ol` 缩进 16→36px，`.prose` 预览面（FileViewer / 文件浏览预览 / Skill 详情）`ol` 缩进 3em，导出 HTML 的 `ol` 缩进同步改为 3em；两位数/三位数序号不再溢出可见区域。
 - **输出产物树横向滚动与列错位修复**：恢复树的横向滚动（`w-max min-w-full` + 按缩进层级保留最小行宽，深目录/窄屏可横滚查看）；列头与「项目内/项目外」分组头移入同一滚动容器并 sticky，列位与行始终对齐；去掉行内 sticky 右侧工具列与固定 180px 文件名，改弹性截断，修复窄屏下工具列覆盖文件名和半截渲染的错位问题。
 - **输出产物长文件名完整查看**：文件行尾新增展开按钮，点击后在行内展开完整文件名与完整路径（自动换行），再次点击收起；默认仍保持单行省略紧凑布局。
@@ -60,7 +61,8 @@ weave 版本变更记录，新版本在顶。给 AI 助手注入时取文件头�
 - **会话引用选择器停止会话看不见 harness 图标**：关闭/终止/中断/丢弃态保留 harness 静态图标，状态点并排显示，不再以状态点替换图标。
 - **给停止会话投递时未先拉起就落到「已发出」**：发送前判活对无活 headless 实例的异步存活面（codex/agy）强制刷新一次（PowerShell 锁探针超时 5s→10s），避免旧缓存/探针失败把停止会话当未知而跳过 `ensureOpen`；判死后照常先拉起并等就绪再投递。
 - **投递请求 `signal timeout` 时误回退输入框**：请求超时/中断后先向服务端核对一次是否已受理（按正文+附件+时刻匹配新出现的消息行）：查到即以服务端行认领、不回退输入框；尚未查到则保留乐观行，由既有 SSE `message.*` 帧刷新认领；只有服务端明确拒绝（HTTP 错误）时才回退草稿与附件。
-- **Codex 对话不显示模式/模型/思考强度与上下文占用**：Codex 会话控制表补齐执行模式与推理档位词表（档位命令走 `/model --reasoning=<档位>`，模式展示按 `modeLabels` 把 `bypassPermissions` 映射为 YOLO），转录探测面从 rollout 的 `turn_context` / `thread_settings_applied` / `token_count` / `task_started` 提取模型、档位、上下文占用与窗口大小；控制行在模型/档位/上下文任一项有值时都会展示，Codex 模型支持自由输入当前模型 ID。Claude 模式词表补 `manual`。
+- **Codex 对话不显示模式/模型/思考强度与上下文占用**：Codex 会话控制表补齐执行模式与推理档位词表（档位命令走 `/model --reasoning=<档位>`，含 `persistent`），转录探测面从 rollout 的 `turn_context` / `thread_settings_applied` / `token_count` / `task_started` 提取模型、档位、上下文占用与窗口大小；控制行在模型/档位/上下文任一项有值时都会展示，Codex 模型支持自由输入当前模型 ID。Claude 模式词表补 `manual`。
+- **Codex 模式展示误把 `bypassPermissions` 一律标成 YOLO**：Codex hook 的 `permission_mode` 只按 approval_policy 发 `default` / `bypassPermissions`，带不出沙箱档位；改为由 Codex transcript probe 从 rollout 的 `permission_profile` + `approval_policy` + `approvals_reviewer` 解析真实档位（YOLO 只在 approval_policy=never 且全权限/无沙箱时显示，另区分 Read Only / Workspace / Ask for approval / Approve for me / Full Access / Custom permissions），缺转录事实时按审批策略回退 `Ask for approval` / `No approval`。资源管理默认权限三档同步对齐 Codex 自带 preset（Full Access = never + danger-full-access，其余两档 approval_policy 改为 on-request），模式词表收敛并修正警示色位次。
 - **Codex 会话打开后 Claude 会话模型下拉词表变样**：`GET /sessions` 单行补拉（`?ids=`）原先只按返回会话的 harness 构造 `modelCatalog`，前端整份覆盖后别家 harness 的别名→真名映射被冲掉；现在服务端始终下发全量 harness 词表，前端补丁改合并更新。
 - **会话卡片实时画面按钮在没有实时画面时也显示**：保留卡片实时画面按钮（恢复点击直达右栏「实时画面」页签）；预览工具识别收紧为只认真正执行的 `playwright-cli` 命令（支持 `npx`/`timeout`/`cd &&` 等包装，排除 `which`/`ls`/`grep`/`git` 等检查命令、`--help/--version`、Read/Grep 等普通工具结果里的文本命中），只有脚本封装输出回显 `playwright-cli` 行或调试端口时才按命令类结果兜底；按钮与右栏「实时画面」页签统一以实际预览目标是否存在为准，仅预览活跃时播放脉动动画。
 - **会话引用胶囊写出嵌套引用（Codex 自动线程名把首条 `#` 引用消息当标题）**：引用名统一清洗（`cleanRefName` 剥掉名字里嵌套的 `#<id>「…」` / `#p<id>「…」`、收拢空白、残余 `「」` 降为 `『』`，空则回落短 id）；选择器行展示/搜索过滤与落定用同一份清洗名；胶囊构建与 `serializeDraft` 再做一次兜底，保证引用表达式永远单层。Codex 标题读取面（`codex/titles.ts`）同步清洗 `session_index` 的自动线程名，`effectiveTitle` 不再带嵌套引用（本例由 `#aced…「weave功能-1209」 你可以帮我定位…` 归一为 `你可以帮我定位…`，剥空回落短 id）。

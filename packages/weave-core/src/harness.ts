@@ -451,17 +451,30 @@ export const HARNESS_SESSION_CONTROL: Record<Harness, HarnessSessionControl> = {
     effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   /**
-   * codex：modeNames 取 hook schema 的 permission_mode 词表（当前实现只发
-   * default / bypassPermissions）；Codex TUI 把 Never/全权限档显示为 YOLO mode。
+   * codex：Codex hook 的 permission_mode 只按 approval_policy 发 default /
+   * bypassPermissions（schema 里其余枚举从不产出），真实档位由 Codex transcript
+   * probe 从 rollout `turn_context` / `thread_settings_applied` 的
+   * approval_policy + permission_profile 解析（见 `CODEX_TRANSCRIPT_PROBE.modeAt`）。
    * modelNames 留空按 `/model <名>` 自填口径（网关模型 ID 动态）；档位词表取
    * 二进制 ReasoningEffort 枚举，切换走 `/model --reasoning=<level>`（0.174 实测）。
    */
   codex: {
-    modeNames: ['default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
-    modeLabels: { bypassPermissions: 'YOLO' },
+    modeNames: ['read-only', 'workspace', 'ask-for-approval', 'approve-for-me', 'full-access', 'yolo', 'no-approval', 'custom'],
+    modeLabels: {
+      'read-only': 'Read Only',
+      workspace: 'Workspace',
+      'ask-for-approval': 'Ask for approval',
+      'approve-for-me': 'Approve for me',
+      'full-access': 'Full Access',
+      yolo: 'YOLO',
+      'no-approval': 'No approval',
+      custom: 'Custom permissions',
+      default: 'Ask for approval',
+      bypassPermissions: 'No approval',
+    },
     modelNames: [],
     modelFactEvents: [],
-    effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    effortLevels: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
     effortCommandTemplate: '/model --reasoning={level}',
   },
   /**

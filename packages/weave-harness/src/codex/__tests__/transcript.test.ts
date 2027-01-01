@@ -5,7 +5,9 @@ import {
   codexContextWindowAt,
   codexEffortAt,
   codexInterruptMarkerAt,
+  codexModeAt,
   codexModelAt,
+  resolveCodexMode,
 } from '../transcript';
 
 describe('codex conversationTextOfLine', () => {
@@ -134,6 +136,107 @@ describe('codex transcript facts', () => {
         }),
       ),
     ).toEqual({ level: 'medium', at: '2026-12-30T10:00:00.000Z' });
+  });
+
+  it('模式按 permission_profile + approval_policy 归类，不把沙箱档当 YOLO', () => {
+    const tc = (payload: unknown) => line({ type: 'turn_context', payload });
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'never',
+          permission_profile: { type: 'disabled' },
+          active_permission_profile: { id: ':danger-full-access' },
+        }),
+      ),
+    ).toBe('yolo');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'on-request',
+          permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [] }, network: 'restricted' },
+          active_permission_profile: { id: ':workspace' },
+        }),
+      ),
+    ).toBe('ask-for-approval');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'on-request',
+          approvals_reviewer: 'auto_review',
+          permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [] }, network: 'restricted' },
+          active_permission_profile: { id: ':workspace' },
+        }),
+      ),
+    ).toBe('approve-for-me');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'on-request',
+          permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [] }, network: 'restricted' },
+          active_permission_profile: { id: ':read-only' },
+        }),
+      ),
+    ).toBe('read-only');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'never',
+          permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [{ access: 'write' }] }, network: 'restricted' },
+          active_permission_profile: { id: ':workspace' },
+        }),
+      ),
+    ).toBe('workspace');
+    expect(
+      codexModeAt(
+        line({
+          timestamp: '2026-12-31T10:00:00.000Z',
+          type: 'event_msg',
+          payload: {
+            type: 'thread_settings_applied',
+            thread_settings: {
+              approval_policy: 'on-request',
+              permission_profile: { type: 'managed', file_system: { type: 'restricted', entries: [] }, network: 'restricted' },
+              active_permission_profile: { id: ':read-only' },
+            },
+          },
+        }),
+      ),
+    ).toBe('read-only');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'never',
+          sandbox_policy: { type: 'danger-full-access' },
+          model: 'gpt-5-mini',
+        }),
+      ),
+    ).toBe('yolo');
+    expect(
+      codexModeAt(
+        tc({
+          approval_policy: 'on-request',
+          permission_profile: {
+            type: 'managed',
+            file_system: { type: 'restricted', entries: [{ access: 'write' }] },
+            network: 'restricted',
+          },
+        }),
+      ),
+    ).toBe('ask-for-approval');
+    expect(
+      codexModeAt(tc({ approval_policy: 'never', active_permission_profile: { id: 'my-profile' } })),
+    ).toBe('my-profile');
+    expect(codexModeAt(tc({ model: 'gpt-5-mini' }))).toBeNull();
+    expect(codexModeAt('')).toBeNull();
+  });
+
+  it('事件 permission_mode 只有审批策略时：有转录档位用转录，否则回落中性名', () => {
+    expect(resolveCodexMode('bypassPermissions', 'yolo')).toBe('yolo');
+    expect(resolveCodexMode('default', 'ask-for-approval')).toBe('ask-for-approval');
+    expect(resolveCodexMode('bypassPermissions', null)).toBe('no-approval');
+    expect(resolveCodexMode('default', null)).toBe('ask-for-approval');
+    expect(resolveCodexMode(null, null)).toBeNull();
+    expect(CODEX_TRANSCRIPT_PROBE.resolveMode?.('bypassPermissions', null)).toBe('no-approval');
   });
 
   it('上下文占用取最后一条 token_count 的 input+output，窗口取 model_context_window', () => {

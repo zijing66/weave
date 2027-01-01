@@ -4,6 +4,7 @@ import {
   HARNESS_EVENTS,
   HARNESS_LIFECYCLE,
   HARNESS_NAMES,
+  HARNESS_SESSION_CONTROL,
   INJECTABLE_EVENTS,
   TITLE_EFFECTIVE_EVENTS,
   effortLevelsForModel,
@@ -100,6 +101,18 @@ describe('HARNESS_LIFECYCLE', () => {
 
   it('antigravity：回合在跑认宿主自己的 PreInvocation（open 靠兜底合成，到账早于算收尾的 SessionStart）', () => {
     expect(HARNESS_LIFECYCLE.antigravity.turnStart).toEqual(['PreInvocation']);
+  });
+});
+
+describe('HARNESS_SESSION_CONTROL.codex', () => {
+  it('推理档位含 persistent；模式标签覆盖 resolver 的全部取值', () => {
+    const control = HARNESS_SESSION_CONTROL.codex;
+    expect(control.effortLevels).toContain('persistent');
+    expect(control.effortLevels[control.effortLevels.length - 1]).toBe('persistent');
+    for (const mode of control.modeNames) expect(control.modeLabels?.[mode]).toBeTruthy();
+    expect(control.modeLabels?.['bypassPermissions']).toBe('No approval');
+    expect(control.modeLabels?.['default']).toBe('Ask for approval');
+    expect(control.modeLabels?.['yolo']).toBe('YOLO');
   });
 });
 
