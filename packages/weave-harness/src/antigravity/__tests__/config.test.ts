@@ -223,12 +223,15 @@ describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
     ).rejects.toThrow(/Gateway unreachable|responded/i);
   });
 
-  it('拉清单优先问网关（OpenAI 口径 /v1/models），拿不到回落本地清单', async () => {
-    const seen: string[] = [];
-    vi.stubGlobal('fetch', async (url: string) => {
-      seen.push(url);
-      if (url.endsWith('/v1/models')) {
-        return { ok: true, json: async () => ({ data: [{ id: 'gpt-5.6-sol', name: 'Sol' }] }) };
+  it('拉清单按接口格式问网关（GenAI /v1beta/models?pageSize=1000），拿不到回落本地清单', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
+      seen.push({ url, headers: init.headers });
+      if (url === 'http://gw.example/v1beta/models?pageSize=1000') {
+        return {
+          ok: true,
+          json: async () => ({ models: [{ name: 'models/gemini-x', displayName: 'Gemini X' }] }),
+        };
       }
       return { ok: false, status: 404, text: async () => 'nf' };
     });
@@ -236,7 +239,31 @@ describe('ANTIGRAVITY_CONFIG.models（连通性测试）', () => {
       const out = await ANTIGRAVITY_CONFIG.models({
         values: { gateway: { url: 'http://gw.example', apiKey: 'k', defaultModel: 'm1' } },
       });
-      expect(seen[0]).toBe('http://gw.example/v1/models');
+      expect(seen[0].url).toBe('http://gw.example/v1beta/models?pageSize=1000');
+      expect(seen[0].headers['x-goog-api-key']).toBe('k');
+      expect(out.models).toEqual([{ id: 'gemini-x', name: 'Gemini X' }]);
+      expect(out.credential).toBe('ok');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('OpenAI 线格式走 /v1/models（Bearer + data[]），modelsUrl 精确覆写', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
+      seen.push({ url, headers: init.headers });
+      if (url === 'https://custom.example/models') {
+        return { ok: true, json: async () => ({ data: [{ id: 'gpt-5.6-sol', name: 'Sol' }] }) };
+      }
+      return { ok: false, status: 404, text: async () => 'nf' };
+    });
+    try {
+      const out = await ANTIGRAVITY_CONFIG.models({
+        values: { gateway: { url: 'http://gw.example', apiKey: 'k', wireProtocol: 'openai', defaultModel: 'm1' } },
+        modelsUrl: 'https://custom.example/models',
+      });
+      expect(seen[0].url).toBe('https://custom.example/models');
+      expect(seen[0].headers['authorization']).toBe('Bearer k');
       expect(out.models).toEqual([{ id: 'gpt-5.6-sol', name: 'Sol' }]);
       expect(out.credential).toBe('ok');
     } finally {

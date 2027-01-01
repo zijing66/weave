@@ -167,13 +167,14 @@ export function modelNameAfterChange(
 
 /** 网关档案草稿相对档案存值有没有改动（保存类按钮与「重置」的判据）；展示名/档位空与缺省等价。 */
 export function gatewayDraftDirty(
-  draft: { baseUrl: string; authToken: string; wireFormat: string; models: readonly GatewayModelRow[] },
-  saved: { baseUrl: string; authToken: string; wireFormat: string; models: readonly GatewayModelRow[] | null },
+  draft: { baseUrl: string; authToken: string; wireFormat: string; modelsUrl?: string | null; models: readonly GatewayModelRow[] },
+  saved: { baseUrl: string; authToken: string; wireFormat: string; modelsUrl?: string | null; models: readonly GatewayModelRow[] | null },
   defaultWireFormat: string,
 ): boolean {
   if (
     draft.baseUrl !== saved.baseUrl ||
     draft.authToken !== saved.authToken ||
+    (draft.modelsUrl ?? '') !== (saved.modelsUrl ?? '') ||
     draft.wireFormat !== (saved.wireFormat || defaultWireFormat)
   ) {
     return true;

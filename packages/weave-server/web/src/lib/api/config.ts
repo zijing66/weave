@@ -120,6 +120,8 @@ export interface GatewayEntryRow {
   authToken: string;
   /** 档案存的线格式。 */
   wireFormat: string;
+  /** 模型列表 URL 精确覆写（可选）。 */
+  modelsUrl?: string | null;
   /** 档案绑定的默认模型（null = 未绑定）。 */
   model: string | null;
   /** 模型清单（激活时整组投影；null = 未录清单）。 */
@@ -149,6 +151,8 @@ export interface SetupStep {
     canCheckOfficial: boolean;
     /** 网关路活检测能力位。 */
     canCheckGateway: boolean;
+    /** 官方模型列表拉取能力位。 */
+    canFetchOfficialModels?: boolean;
   } | null;
   /** 登录与网关步：自定义网关（null = 无网关面）。 */
   gateway?: {
@@ -167,7 +171,7 @@ export interface SetupStep {
     /** 反向识别的现行网关（表单预填；null = 没配）。 */
     current: { baseUrl: string; authToken: string; wireFormat?: string } | null;
     /** 通用网关表（跨 harness 共享，保存档案时采集）：小下拉框一键代入。 */
-    shared: Array<{ id: string; name: string; baseUrl: string; authToken: string; wireFormat?: string }>;
+    shared: Array<{ id: string; name: string; baseUrl: string; authToken: string; wireFormat?: string; modelsUrl?: string }>;
     /** 项目视图才有：用户级档的全局网关态（只读展示）。 */
     user?: { state: 'ok' | 'pending'; current: { baseUrl: string; authToken: string; wireFormat?: string } | null } | null;
   } | null;
@@ -303,6 +307,10 @@ export const configApi = {
     baseUrl?: string;
     apiKey?: string;
     authToken?: string;
+    modelsUrl?: string;
+    wireFormat?: string;
+    /** 缺省 = 自定义网关/当前配置；official = 官方登录凭据。 */
+    target?: 'gateway' | 'official';
     /** 'test' = 只验连通（不回清单）；缺省拉清单。 */
     mode?: 'test' | 'list';
     /** test 模式的探测模型。 */
@@ -339,6 +347,7 @@ export const configApi = {
     model?: string;
     models?: GatewayModelRow[];
     wireFormat?: string;
+    modelsUrl?: string;
   }): Promise<GatewayActionResponse> =>
     apiFetch<GatewayActionResponse>('/harness-config/gateway', {
       method: 'POST',

@@ -28,6 +28,7 @@ import { errorText, useActionFeedback } from '@/lib/action-feedback';
 import { useT } from '@/i18n/I18nProvider';
 import type { ConfigTreeHandlers } from './ConfigTree';
 import type { RowEdit } from './ConfigValueRow';
+import { useConfigModelCandidates } from './model-candidates';
 
 export type ConfigFilter = 'set' | 'all' | 'unset';
 
@@ -96,6 +97,14 @@ export function useHarnessConfig({
   });
   const catalog: ConfigCatalogResponse | null = catalogQuery.data ?? null;
   const view: ConfigView | null = configQuery.data ?? null;
+  const stepsQuery = useQuery({
+    queryKey: ['harness-setup-steps', target ?? null, projectId],
+    queryFn: () => api.getSetupSteps(target!, projectId),
+    enabled: target !== undefined,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const fetchedModelOptions = useConfigModelCandidates(target);
   /** 表单草稿（临时）：树与原始视图都改它，保存才写盘。null = 与 view.values 一致。 */
   const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,8 +136,18 @@ export function useHarnessConfig({
   const values = draft ?? view?.values ?? {};
   const managed = view?.managedKeys ?? [];
 
-  // 模型候选恒空（模型卡已退役——拉取与配置收进步骤条模型步）；配置树下拉退化为手敲
-  const modelOptions: ConfigModelOption[] = [];
+  const modelOptions: ConfigModelOption[] = useMemo(() => {
+    const activeGatewayModels =
+      stepsQuery.data?.steps.find((s) => s.id === 'authGateway')?.gateway?.gateways.find((g) => g.active)?.models ?? [];
+    const out: ConfigModelOption[] = [];
+    const seen = new Set<string>();
+    for (const m of [...fetchedModelOptions, ...activeGatewayModels]) {
+      if (!m.id || seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push({ id: m.id, ...(m.name && m.name !== m.id ? { name: m.name } : {}) });
+    }
+    return out;
+  }, [fetchedModelOptions, stepsQuery.data]);
 
   const currentValue = useCallback(
     (dotted: string): unknown => valueAt(values, dotted),

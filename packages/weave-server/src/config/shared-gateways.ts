@@ -17,6 +17,7 @@ export interface SharedGatewayEntry {
   authToken: string;
   /** 线格式（可空 = 不带；web 只在目标面认识该值时跟切）。 */
   wireFormat?: string;
+  modelsUrl?: string;
   createdAt: string;
 }
 
@@ -54,12 +55,18 @@ export async function listSharedGateways(root: string): Promise<SharedGatewayEnt
 /** 按名字 upsert：同名替换（保留 id/createdAt），新名追加。 */
 export async function upsertSharedGateway(
   root: string,
-  entry: { name: string; baseUrl: string; authToken: string; wireFormat?: string },
+  entry: { name: string; baseUrl: string; authToken: string; wireFormat?: string; modelsUrl?: string },
 ): Promise<SharedGatewayEntry> {
   const gateways = await readAll(root);
   const existing = gateways.find((g) => g.name === entry.name);
   const meta: SharedGatewayEntry = existing
-    ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat }
+    ? {
+        ...existing,
+        baseUrl: entry.baseUrl,
+        authToken: entry.authToken,
+        wireFormat: entry.wireFormat,
+        ...(entry.modelsUrl !== undefined ? { modelsUrl: entry.modelsUrl || undefined } : {}),
+      }
     : { id: randomUUID().slice(0, 8), ...entry, createdAt: new Date().toISOString() };
   await writeAll(root, existing ? gateways.map((g) => (g.id === meta.id ? meta : g)) : [...gateways, meta]);
   return meta;

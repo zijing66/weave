@@ -72,6 +72,18 @@ export function ProfileDraftFields({
             </button>
           </Tooltip>
         </label>
+        <label className="block space-y-0.5">
+          <span className="text-10 text-neutral-500">{t('cfg.setup.modelsUrl')}</span>
+          <Input
+            value={draft.modelsUrl ?? ''}
+            onChange={(e) => onPatch({ modelsUrl: e.target.value.trim() })}
+            placeholder={t('cfg.setup.modelsUrlPlaceholder')}
+            name={`weaveProfileModelsUrl_${id}`}
+            autoComplete="off"
+            spellCheck={false}
+            className="w-full"
+          />
+        </label>
       </div>
       {(gateway.wireFormats?.length ?? 0) > 1 && (
         <div className="flex items-center gap-1.5">

@@ -555,4 +555,25 @@ describe('harness 配置路由', () => {
     expect(existsSync(join(dir, `projectLocal@p${projectId}-_lastseen.json`))).toBe(true);
     expect(existsSync(join(dir, `projectLocal@p${projectIdB}-_lastseen.json`))).toBe(true);
   });
+
+  it('/harness-config/models target=official 走官方模型面（claude OAuth 凭据）', async () => {
+    mkdirSync(join(paths.home, '.claude'), { recursive: true });
+    writeFileSync(
+      join(paths.home, '.claude', '.credentials.json'),
+      JSON.stringify({ claudeAiOauth: { accessToken: 'oat' } }),
+      'utf8',
+    );
+    vi.stubGlobal('fetch', async () => ({
+      ok: true,
+      json: async () => ({ data: [{ id: 'claude-opus-5-5', display_name: 'Opus 5.5' }] }),
+    }));
+    try {
+      const res = await call('/harness-config/models', 'POST', { harness: 'claude', target: 'official' });
+      expect(res.status).toBe(200);
+      expect(res.body['models']).toEqual([{ id: 'claude-opus-5-5', name: 'Opus 5.5' }]);
+      expect(res.body['credential']).toBe('ok');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

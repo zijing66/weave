@@ -75,10 +75,15 @@ export interface ConfigCatalog {
   envVars: readonly ConfigEnvVarSpec[];
 }
 
+/** 拉取模型列表使用的协议格式（决定鉴权头与 URL 候选）。 */
+export type ModelFetchApiFormat = 'anthropic-messages' | 'google-generative-ai' | 'openai';
+
 /** 网关配置子面的一个线格式（wireProtocol / wire_api 类键的候选；词表与 catalog 同源）。 */
 export interface ConfigGatewayWireFormat {
   id: string;
   label: string;
+  /** 该线格式对应的模型列表协议格式；缺省 openai（Bearer + /v1/models）。 */
+  apiFormat?: ModelFetchApiFormat;
 }
 
 /**
@@ -207,6 +212,11 @@ export interface ConfigModelOption {
   createdAt?: string;
 }
 
+/** 官方登录的模型目录面：每个 harness 各自实现（官方 OAuth/CLI/本地目录）；server/web 只经本面。 */
+export interface OfficialModelsSurface {
+  list(input: { homedir?: string; timeoutMs?: number }): Promise<ConfigModelOption[]>;
+}
+
 /**
  * 配置面：一个 harness 的配置文件**词表 + 读写**。
  *
@@ -251,6 +261,10 @@ export interface ConfigSurface {
     baseUrl?: string | null;
     apiKey?: string | null;
     authToken?: string | null;
+    /** 精确覆写模型列表 URL（与 cc-switch 的 modelsUrl 同义）。 */
+    modelsUrl?: string | null;
+    /** 网关表单当前选择的线格式 id；实现按自己的 wireFormats 映射到协议格式。 */
+    wireFormat?: string | null;
     timeoutMs?: number;
     /** 'test' = 只验连通/凭据、不回清单（models 恒空）；缺省 'list'。 */
     mode?: 'test' | 'list';
@@ -262,6 +276,8 @@ export interface ConfigSurface {
     /** 凭据验没验过：`ok` = 网关真应答了 / `set` = 有凭据但没验（只按本地配置列清单）/ `none` = 无凭据。 */
     credential: 'ok' | 'set' | 'none';
   }>;
+  /** 官方登录的模型列表（可选；缺席 = 该 harness 无官方模型拉取）。 */
+  readonly officialModels?: OfficialModelsSurface;
   /** 活文件的表示格式（raw 视图的编辑语言；快照/漂移 diff 也按它渲染）。 */
   readonly rawFormat: 'json' | 'toml';
   /** 网关配置子面（可选）：缺席 = 该 harness 无网关引导。 */

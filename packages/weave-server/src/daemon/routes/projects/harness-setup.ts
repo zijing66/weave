@@ -246,6 +246,7 @@ export async function handleHarnessSetupRoutes(
           // 活检测能力位（web 展开对应折叠条时才真跑，见 /harness-config/auth-check）
           canCheckOfficial: probe.checkOfficial != null,
           canCheckGateway: probe.checkGateway != null,
+          canFetchOfficialModels: surface?.officialModels != null,
         }
       : null;
     let gatewayPart: Record<string, unknown> | null = null;
@@ -287,6 +288,7 @@ export async function handleHarnessSetupRoutes(
           // 凭据回填本人界面（同 gateway.current 口径：用户自己配置文件里的值不算泄露）
           authToken: g.authToken,
           wireFormat: g.wireFormat,
+          modelsUrl: g.modelsUrl ?? null,
           model: g.model ?? null,
           models: g.models ?? null,
           active: g.id === store.activeId,

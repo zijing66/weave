@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -387,6 +387,80 @@ describe('CODEX_CONFIG models', () => {
     await expect(CODEX_CONFIG.models({ values: { model_catalog_json: bad } })).rejects.toThrow(
       '不是合法 JSON',
     );
+  });
+
+  it('自定义网关优先走 /v1/models（data[] 与 models[] 都能解析）', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
+      seen.push({ url, headers: init.headers });
+      return { ok: true, json: async () => ({ models: [{ slug: 'gpt-5.6' }] }) };
+    });
+    try {
+      const r = await CODEX_CONFIG.models({
+        values: {},
+        baseUrl: 'https://gw.example',
+        authToken: 'tok',
+      });
+      expect(seen[0].url).toBe('https://gw.example/v1/models');
+      expect(seen[0].headers['authorization']).toBe('Bearer tok');
+      expect(r.models).toEqual([{ id: 'gpt-5.6' }]);
+      expect(r.credential).toBe('ok');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('官方模型失败回落本机 models_cache.json（过滤 hide）', async () => {
+    await mkdir(path.join(home, '.codex'), { recursive: true });
+    await writeFile(
+      path.join(home, '.codex', 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'at', account_id: 'acct' } }),
+    );
+    await writeFile(
+      path.join(home, '.codex', 'models_cache.json'),
+      JSON.stringify({
+        models: [
+          { slug: 'gpt-local', display_name: 'GPT Local' },
+          { slug: 'hidden-model', visibility: 'hide' },
+        ],
+      }),
+    );
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 500, text: async () => 'boom' }));
+    try {
+      const models = await CODEX_CONFIG.officialModels!.list({ homedir: home });
+      expect(models).toEqual([{ id: 'gpt-local', name: 'GPT Local' }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('官方模型：ChatGPT OAuth 端点（client_version/账户头/响应 models[]）', async () => {
+    await mkdir(path.join(home, '.codex'), { recursive: true });
+    await writeFile(
+      path.join(home, '.codex', 'auth.json'),
+      JSON.stringify({ tokens: { access_token: 'at', account_id: 'acct' } }),
+    );
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
+      seen.push({ url, headers: init.headers });
+      return {
+        ok: true,
+        json: async () => ({ models: [{ slug: 'gpt-6.2-astra', display_name: 'GPT-6.2 Astra' }, { slug: 'gpt-5.5' }] }),
+      };
+    });
+    try {
+      const models = await CODEX_CONFIG.officialModels!.list({ homedir: home });
+      expect(seen[0].url).toBe('https://chatgpt.com/backend-api/codex/models?client_version=0.169.0');
+      expect(seen[0].headers['authorization']).toBe('Bearer at');
+      expect(seen[0].headers['chatgpt-account-id']).toBe('acct');
+      expect(seen[0].headers['originator']).toBe('codex_cli_rs');
+      expect(models).toEqual([
+        { id: 'gpt-5.5' },
+        { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

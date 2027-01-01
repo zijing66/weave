@@ -18,6 +18,8 @@ export interface GatewayEntry {
   baseUrl: string;
   authToken: string;
   wireFormat: string;
+  /** 模型列表 URL 精确覆写（可选；cc-switch modelsUrl 同义）。 */
+  modelsUrl?: string;
   /** 模型清单（激活时整组投影；null = 未录清单，激活退回单 model 值路径）。 */
   models?: ConfigGatewayModel[] | null;
   /** 绑定的默认模型 = models 里 tier==='default' 那条的派生缓存（旧 reader 兼容）。 */
@@ -82,7 +84,7 @@ export async function listGateways(root: string, harness: string): Promise<Gatew
 export async function upsertGateway(
   root: string,
   harness: string,
-  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string; model?: string | null; models?: ConfigGatewayModel[] | null },
+  entry: { name: string; baseUrl: string; authToken: string; wireFormat: string; modelsUrl?: string | null; model?: string | null; models?: ConfigGatewayModel[] | null },
 ): Promise<GatewayEntry> {
   const store = await readStore(root, harness);
   const existing = store.gateways.find((g) => g.name === entry.name);
@@ -98,7 +100,20 @@ export async function upsertGateway(
   const model = dflt?.id ?? null;
   const meta: GatewayEntry = existing
     ? { ...existing, baseUrl: entry.baseUrl, authToken: entry.authToken, wireFormat: entry.wireFormat, models, model }
-    : { id: randomUUID().slice(0, 8), ...entry, models, model, createdAt: new Date().toISOString() };
+    : {
+        id: randomUUID().slice(0, 8),
+        name: entry.name,
+        baseUrl: entry.baseUrl,
+        authToken: entry.authToken,
+        wireFormat: entry.wireFormat,
+        models,
+        model,
+        createdAt: new Date().toISOString(),
+      };
+  if (entry.modelsUrl !== undefined) {
+    if (entry.modelsUrl) meta.modelsUrl = entry.modelsUrl;
+    else delete meta.modelsUrl;
+  }
   store.gateways = existing
     ? store.gateways.map((g) => (g.id === meta.id ? meta : g))
     : [...store.gateways, meta];

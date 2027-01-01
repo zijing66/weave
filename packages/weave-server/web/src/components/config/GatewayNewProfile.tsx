@@ -50,6 +50,7 @@ export function GatewayNewProfile({
                       baseUrl: hit.baseUrl,
                       authToken: hit.authToken,
                       wireFormat: hit.wireFormat && gateway.wireFormats.some((wf) => wf.id === hit.wireFormat) ? hit.wireFormat : d.wireFormat,
+                      modelsUrl: hit.modelsUrl ?? '',
                     }
                   : d,
               );

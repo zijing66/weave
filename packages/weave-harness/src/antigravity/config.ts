@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process';
 import fs, { readFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import type {
   ConfigCatalog,
@@ -10,6 +12,8 @@ import type {
   ConfigModelOption,
   ConfigSurface,
 } from '../driver.js';
+import { fetchGatewayModels } from '../shared/model-fetch.js';
+import { agyBinPath } from './bin-path.js';
 import { agyHome, agySharedConfigDir } from './home.js';
 
 type FileCtx = { projectPath: string | null; homedir: string };
@@ -186,6 +190,8 @@ async function modelsOf(input: {
   homedir?: string;
   baseUrl?: string | null;
   apiKey?: string | null;
+  modelsUrl?: string | null;
+  wireFormat?: string | null;
   timeoutMs?: number;
   mode?: 'test' | 'list';
   probeModel?: string;
@@ -233,72 +239,41 @@ async function modelsOf(input: {
   }
   const baseUrl = input.baseUrl || (typeof gw['url'] === 'string' ? gw['url'] : '');
   const apiKey = input.apiKey || (typeof gw['apiKey'] === 'string' && gw['apiKey'] ? gw['apiKey'] : '');
+  const wire = input.wireFormat || (gw['wireProtocol'] === 'openai' ? 'openai' : 'genai');
+  const apiFormat = wire === 'openai' ? 'openai' : 'google-generative-ai';
+  const customHeaders = isPlainObject(gw['customHeaders']) ? gw['customHeaders'] : {};
+  const requestHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(customHeaders)) {
+    if (typeof v === 'string') requestHeaders[k] = v;
+  }
   // test 模式用表单草稿里的模型探测（清单还没落盘时也能验通）
   const testOnly = input.mode === 'test';
   const model = input.probeModel || models[0]?.id;
   const base = baseUrl.replace(/\/$/, '');
 
-  /** 网关自己的清单接口（多数网关没有，先 OpenAI 口径再 GenAI 口径，都拿不到回 null 落本地清单）。 */
-  const remoteList = async (): Promise<ConfigModelOption[] | null> => {
-    if (!baseUrl || !apiKey) return null;
-    try {
-      const res = await fetch(`${base}/v1/models`, {
-        headers: { Authorization: `Bearer ${apiKey}` },
-        signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
-      });
-      if (res.ok) {
-        const body = (await res.json()) as { data?: unknown };
-        if (Array.isArray(body.data)) {
-          const out: ConfigModelOption[] = [];
-          for (const item of body.data) {
-            if (!isPlainObject(item) || typeof item['id'] !== 'string') continue;
-            out.push({ id: item['id'], ...(typeof item['name'] === 'string' ? { name: item['name'] } : {}) });
-          }
-          if (out.length > 0) return out;
-        }
-      }
-    } catch {
-      // 落下一路
-    }
-    try {
-      const res = await fetch(`${base}/v1beta/models`, {
-        headers: { 'x-goog-api-key': apiKey },
-        signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
-      });
-      if (res.ok) {
-        const body = (await res.json()) as { models?: unknown };
-        if (Array.isArray(body.models)) {
-          const out: ConfigModelOption[] = [];
-          for (const item of body.models) {
-            if (!isPlainObject(item) || typeof item['name'] !== 'string') continue;
-            out.push({
-              id: item['name'].replace(/^models\//, ''),
-              ...(typeof item['displayName'] === 'string' ? { name: item['displayName'] } : {}),
-            });
-          }
-          if (out.length > 0) return out;
-        }
-      }
-    } catch {
-      // 回落本地清单
-    }
-    return null;
-  };
-
   if (!testOnly) {
-    const remote = await remoteList();
-    if (remote) return { models: remote, baseUrl, credential: 'ok' };
+    if (baseUrl && apiKey) {
+      try {
+        const remote = await fetchGatewayModels({
+          baseUrl,
+          apiKey,
+          apiFormat,
+          modelsUrl: input.modelsUrl,
+          timeoutMs: input.timeoutMs ?? 8000,
+          requestHeaders,
+        });
+        if (remote.length > 0) return { models: remote, baseUrl, credential: 'ok' };
+      } catch (err) {
+        if (input.modelsUrl?.trim()) throw err;
+      }
+    }
   }
   if (!baseUrl || !apiKey || !model) {
     return { models, baseUrl, credential: apiKey ? 'set' : 'none' };
   }
-  const wire = gw['wireProtocol'] === 'openai' ? 'openai' : 'genai';
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
   if (wire === 'openai') headers['Authorization'] = `Bearer ${apiKey}`;
-  const customHeaders = isPlainObject(gw['customHeaders']) ? gw['customHeaders'] : {};
-  for (const [k, v] of Object.entries(customHeaders)) {
-    if (typeof v === 'string') headers[k] = v;
-  }
+  for (const [k, v] of Object.entries(requestHeaders)) headers[k] = v;
   const probe = async (): Promise<void> => {
     let res: Response;
     try {
@@ -337,6 +312,37 @@ async function modelsOf(input: {
   return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
 }
 
+function agyOfficialModels(timeoutMs = 20_000): Promise<ConfigModelOption[]> {
+  return new Promise((resolve, reject) => {
+    const bin = agyBinPath() ?? 'agy';
+    const env = { ...process.env };
+    delete env['GEMINI_API_KEY'];
+    delete env['GOOGLE_GEMINI_BASE_URL'];
+    execFile(
+      bin,
+      ['models'],
+      { timeout: timeoutMs, windowsHide: true, cwd: os.tmpdir(), env, maxBuffer: 4 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          const detail = String(stderr || '').trim() || err.message;
+          reject(new Error(`Antigravity models failed: ${detail.slice(0, 300)}`));
+          return;
+        }
+        const names = new Map<string, string>();
+        for (const line of String(stdout).split(/\r?\n/)) {
+          const tab = line.indexOf('\t');
+          if (tab <= 0) continue;
+          const id = line.slice(0, tab).trim();
+          const name = line.slice(tab + 1).trim();
+          if (!/^[A-Za-z0-9._/:-]+$/.test(id) || !name || /[\u0000-\u001f\u007f]/.test(name)) continue;
+          if (!names.has(id)) names.set(id, name);
+        }
+        resolve([...new Set(names.values())].map((name) => ({ id: name })));
+      },
+    );
+  });
+}
+
 function normalizedGatewayUrl(raw: string): string {
   let url = raw.trim().replace(/\/+$/, '');
   for (const suffix of ['/v1beta', '/v1']) {
@@ -354,8 +360,8 @@ function normalizedGatewayUrl(raw: string): string {
 const GATEWAY: ConfigGatewaySurface = {
   file: 'global',
   wireFormats: [
-    { id: 'genai', label: 'GenAI (generateContent)' },
-    { id: 'openai', label: 'OpenAI (chat/completions)' },
+    { id: 'genai', label: 'GenAI (generateContent)', apiFormat: 'google-generative-ai' },
+    { id: 'openai', label: 'OpenAI (chat/completions)', apiFormat: 'openai' },
   ],
   defaultWireFormat: 'genai',
   // 档案清单按逐项字段表编辑（字段表与词表共用同一份）。
@@ -517,6 +523,8 @@ export const ANTIGRAVITY_CONFIG: ConfigSurface = {
   },
 
   models: modelsOf,
+
+  officialModels: { list: (input) => agyOfficialModels(input.timeoutMs) },
 
   rawFormat: 'json',
 

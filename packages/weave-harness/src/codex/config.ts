@@ -13,6 +13,7 @@ import type {
   ConfigSurface,
 } from '../driver.js';
 import { CODEX_CONFIG_GROUPS, CODEX_CONFIG_KEYS } from './config-catalog.generated.js';
+import { fetchGatewayModels } from '../shared/model-fetch.js';
 import { codexConfigDir, codexHome } from './home.js';
 import { CodexTomlCorruptError, removeTomlSection, removeTomlValueInText, setTomlValueInText } from './toml.js';
 
@@ -111,6 +112,8 @@ export async function modelsOf(input: {
   baseUrl?: string | null;
   apiKey?: string | null;
   authToken?: string | null;
+  modelsUrl?: string | null;
+  wireFormat?: string | null;
   timeoutMs?: number;
   mode?: 'test' | 'list';
 }): Promise<{ models: ConfigModelOption[]; baseUrl: string; credential: 'ok' | 'set' | 'none' }> {
@@ -130,25 +133,18 @@ export async function modelsOf(input: {
   const testOnly = input.mode === 'test';
 
   if (baseUrl && token) {
-    const candidates = /\/v1$/.test(baseUrl) ? [`${baseUrl}/models`] : [`${baseUrl}/v1/models`, `${baseUrl}/models`];
-    for (const url of candidates) {
-      try {
-        const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(input.timeoutMs ?? 8000),
-        });
-        if (!res.ok) continue;
-        const body = (await res.json()) as { data?: unknown };
-        if (!Array.isArray(body.data)) continue;
-        const models: ConfigModelOption[] = [];
-        for (const item of body.data) {
-          if (!isPlainObject(item) || typeof item['id'] !== 'string') continue;
-          models.push({ id: item['id'], ...(typeof item['name'] === 'string' ? { name: item['name'] } : {}) });
-        }
-        return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
-      } catch {
-        // 下一候选
-      }
+    try {
+      const models = await fetchGatewayModels({
+        baseUrl,
+        apiKey: token,
+        apiFormat: 'openai',
+        modelsUrl: input.modelsUrl,
+        timeoutMs: input.timeoutMs ?? 8000,
+      });
+      return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
+    } catch (err) {
+      const catalogPath = input.values['model_catalog_json'];
+      if (typeof catalogPath !== 'string' || !catalogPath.trim()) throw err;
     }
   }
 
@@ -181,6 +177,150 @@ export async function modelsOf(input: {
     });
   }
   return { models: testOnly ? [] : models, baseUrl, credential: token ? 'set' : 'none' };
+}
+
+const CODEX_OAUTH_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
+const CODEX_OAUTH_CLIENT_VERSION = '0.169.0';
+
+function parseCodexOfficialModels(body: unknown): ConfigModelOption[] {
+  if (!isPlainObject(body) && !Array.isArray(body)) return [];
+  const root = body as Record<string, unknown>;
+  const entries = Array.isArray(body)
+    ? body
+    : Array.isArray(root['data'])
+      ? root['data']
+      : Array.isArray(root['models'])
+        ? root['models']
+        : Array.isArray(root['items'])
+          ? root['items']
+          : [];
+  const out: ConfigModelOption[] = [];
+  const push = (entry: unknown, fallbackId?: string): void => {
+    if (typeof entry === 'string') {
+      if (entry.trim()) out.push({ id: entry.trim() });
+      return;
+    }
+    if (!isPlainObject(entry)) {
+      if (fallbackId?.trim()) out.push({ id: fallbackId.trim() });
+      return;
+    }
+    const id = ['slug', 'id', 'model', 'name']
+      .map((k) => entry[k])
+      .find((v): v is string => typeof v === 'string' && v.trim() !== '')
+      ?.trim() ?? fallbackId?.trim();
+    if (!id) return;
+    const name = typeof entry['display_name'] === 'string' ? entry['display_name'] : undefined;
+    out.push({ id, ...(name && name !== id ? { name } : {}) });
+  };
+  for (const entry of entries) push(entry);
+  if (isPlainObject(root['models'])) {
+    for (const [key, entry] of Object.entries(root['models'])) push(entry, key);
+  }
+  const seen = new Set<string>();
+  return out
+    .filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+async function localCodexCachedModels(home: string): Promise<ConfigModelOption[]> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(home, 'models_cache.json'), 'utf-8')) as unknown;
+    const list = isPlainObject(parsed) && Array.isArray(parsed['models']) ? parsed['models'] : null;
+    if (!list) return [];
+    const out: ConfigModelOption[] = [];
+    for (const item of list) {
+      if (!isPlainObject(item) || typeof item['slug'] !== 'string' || !item['slug']) continue;
+      if (item['visibility'] === 'hide') continue;
+      const name = typeof item['display_name'] === 'string' ? item['display_name'] : undefined;
+      out.push({ id: item['slug'], ...(name && name !== item['slug'] ? { name } : {}) });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function codexOfficialModels(input: { homedir?: string; timeoutMs?: number }): Promise<ConfigModelOption[]> {
+  const home = codexConfigDir(input.homedir);
+  let auth: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(home, 'auth.json'), 'utf-8')) as unknown;
+    if (isPlainObject(parsed)) auth = parsed;
+  } catch {
+    auth = {};
+  }
+  const fallback = async (err: Error): Promise<ConfigModelOption[]> => {
+    const local = await localCodexCachedModels(home);
+    if (local.length > 0) return local;
+    throw err;
+  };
+  const tokens = isPlainObject(auth['tokens']) ? auth['tokens'] : {};
+  const accessToken =
+    typeof tokens['access_token'] === 'string'
+      ? tokens['access_token']
+      : typeof tokens['accessToken'] === 'string'
+        ? tokens['accessToken']
+        : '';
+  const accountId =
+    typeof tokens['account_id'] === 'string'
+      ? tokens['account_id']
+      : typeof tokens['accountId'] === 'string'
+        ? tokens['accountId']
+        : '';
+  const timeoutMs = input.timeoutMs ?? 15_000;
+  if (accessToken && accountId) {
+    try {
+      const url = `${CODEX_OAUTH_MODELS_URL}?client_version=${CODEX_OAUTH_CLIENT_VERSION}`;
+      let res: Response;
+      try {
+        res = await fetch(url, {
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            'chatgpt-account-id': accountId,
+            originator: 'codex_cli_rs',
+            version: CODEX_OAUTH_CLIENT_VERSION,
+            accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        throw new Error(`Request failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (!res.ok) {
+        const text = (await res.text().catch(() => '')).slice(0, 512);
+        throw new Error(`HTTP ${res.status}${text ? `: ${text}` : ''}`);
+      }
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch {
+        throw new Error('Failed to parse response');
+      }
+      const models = parseCodexOfficialModels(body);
+      if (models.length === 0) throw new Error('官方模型列表为空');
+      return models;
+    } catch (err) {
+      return fallback(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+  const apiKey =
+    (typeof auth['OPENAI_API_KEY'] === 'string' ? auth['OPENAI_API_KEY'] : '') || process.env['OPENAI_API_KEY'] || '';
+  if (apiKey) {
+    try {
+      const models = await fetchGatewayModels({
+        baseUrl: 'https://api.openai.com',
+        apiKey,
+        apiFormat: 'openai',
+        limit: undefined,
+        timeoutMs,
+      });
+      if (models.length > 0) return models;
+      throw new Error('官方模型列表为空');
+    } catch (err) {
+      return fallback(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+  return fallback(new Error('未找到 Codex 官方登录凭据（~/.codex/auth.json）'));
 }
 
 /**
@@ -233,7 +373,7 @@ function codexProjectKey(dir: string): string {
  * `experimental_bearer_token`（auth.json 只归官方登录）。线格式只剩 responses。 */
 const GATEWAY: ConfigGatewaySurface = {
   file: 'user',
-  wireFormats: [{ id: 'responses', label: 'Responses API' }],
+  wireFormats: [{ id: 'responses', label: 'Responses API', apiFormat: 'openai' }],
   defaultWireFormat: 'responses',
   // codex 无多模型键组（model_catalog_json 是读侧文件）——清单只作候选，激活写一个 model 键。
   singleModelField: true,
@@ -480,6 +620,8 @@ export const CODEX_CONFIG: ConfigSurface = {
   },
 
   models: modelsOf,
+
+  officialModels: { list: codexOfficialModels },
 
   rawFormat: 'toml',
 

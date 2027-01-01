@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { api, type SetupStep } from '@/lib/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, type ConfigModelOption, type SetupStep } from '@/lib/api';
 import type { Harness } from '@weavecode/core/harness';
 import { cn } from '@/lib/utils';
 import { useT } from '@/i18n/I18nProvider';
@@ -9,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { AuthCheckRows } from './AuthCheckRows';
 import { GatewayForm } from './GatewayForm';
+import { publishModelCandidates } from './model-candidates';
 
 /** 步二 · 登录与网关：两条认证路（官方登录 / 自定义网关）折叠条互切（单选，同
  * 档案折叠条形态——头行带认证态摘要与 switch，展开各自的操作区）。状态行恒在
@@ -92,7 +94,27 @@ export function AuthGatewayActions({
     [harness, auth?.canCheckOfficial, auth?.canCheckGateway, gw?.state],
   );
   const { show } = useToast();
+  const queryClient = useQueryClient();
   const [switchingOfficial, setSwitchingOfficial] = useState(false);
+  const [officialModels, setOfficialModels] = useState<ConfigModelOption[] | null>(null);
+  const [officialModelsBusy, setOfficialModelsBusy] = useState(false);
+  const [officialModelsError, setOfficialModelsError] = useState<string | null>(null);
+  const fetchOfficialModels = (): void => {
+    if (officialModelsBusy) return;
+    setOfficialModelsBusy(true);
+    setOfficialModelsError(null);
+    api
+      .postConfigModels({ harness, file: 'user', projectId, target: 'official' })
+      .then((r) => {
+        setOfficialModels(r.models);
+        publishModelCandidates(queryClient, harness, r.models);
+      })
+      .catch((e) => {
+        setOfficialModels(null);
+        setOfficialModelsError(t('cfg.setup.officialModelsFailed', { error: errorText(e) }));
+      })
+      .finally(() => setOfficialModelsBusy(false));
+  };
   if (!auth && !gw) {
     return step.reason ? <p className="text-10 text-neutral-600">{step.reason}</p> : null;
   }
@@ -171,6 +193,41 @@ export function AuthGatewayActions({
                   登录态摘要已折叠条头行，这里不再重复摆状态行。 */}
               {auth.canCheckOfficial && (
                 <AuthCheckRows state={checkState.official} checkedAt={checkedAt.official} onRerun={() => runCheck('official')} />
+              )}
+              {auth.canFetchOfficialModels && (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={officialModelsBusy}
+                      onClick={fetchOfficialModels}
+                      className="rounded-md border border-edge/[0.12] bg-neutral-800 px-2.5 py-1 text-xs font-medium text-neutral-200 transition-colors hover:bg-neutral-700 disabled:opacity-40"
+                    >
+                      {officialModelsBusy ? t('cfg.setup.fetchingModels') : t('cfg.setup.fetchOfficialModels')}
+                    </button>
+                    {officialModels && (
+                      <span className={cn('text-10', officialModels.length > 0 ? 'text-emerald-400' : 'text-neutral-500')}>
+                        {officialModels.length > 0
+                          ? t('cfg.setup.officialModelsCount', { n: officialModels.length })
+                          : t('cfg.setup.officialModelsEmpty')}
+                      </span>
+                    )}
+                  </div>
+                  {officialModelsError && <p className="break-words text-10 text-red-400">{officialModelsError}</p>}
+                  {officialModels && officialModels.length > 0 && (
+                    <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto">
+                      {officialModels.map((m) => (
+                        <span
+                          key={m.id}
+                          title={m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}
+                          className="max-w-full truncate rounded bg-neutral-800/70 px-1.5 py-0.5 font-mono text-10 text-neutral-300"
+                        >
+                          {m.id}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
               {auth.detail && <p className="text-10 text-neutral-600">{auth.detail}</p>}
               {auth.state === 'pending' && auth.loginCommand && (

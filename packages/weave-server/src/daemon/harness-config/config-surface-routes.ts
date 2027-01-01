@@ -191,6 +191,16 @@ export async function handleConfigSurfaceRoutes(
       return true;
     }
     try {
+      if (body['target'] === 'official') {
+        const fetchOfficial = surface.officialModels;
+        if (!fetchOfficial) {
+          sendJson(res, 400, { error: '该 harness 无官方模型拉取' });
+          return true;
+        }
+        const models = await fetchOfficial.list({ homedir: ctx.homedir });
+        sendJson(res, 200, { models, baseUrl: '', credential: 'ok' });
+        return true;
+      }
       const values = await surface.read(file, ctx);
       const result = await surface.models({
         values,
@@ -199,6 +209,8 @@ export async function handleConfigSurfaceRoutes(
         baseUrl: typeof body['baseUrl'] === 'string' ? body['baseUrl'] : null,
         apiKey: typeof body['apiKey'] === 'string' ? body['apiKey'] : null,
         authToken: typeof body['authToken'] === 'string' ? body['authToken'] : null,
+        modelsUrl: typeof body['modelsUrl'] === 'string' ? body['modelsUrl'] : null,
+        wireFormat: typeof body['wireFormat'] === 'string' ? body['wireFormat'] : null,
         mode: body['mode'] === 'test' ? 'test' : 'list',
         ...(typeof body['model'] === 'string' ? { probeModel: body['model'] } : {}),
       });

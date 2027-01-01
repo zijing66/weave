@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   api,
   type ConfigModelOption,
@@ -12,6 +13,7 @@ import { useToast } from '@/components/Toast';
 import { errorText } from '@/lib/action-feedback';
 import { splitModelValue } from '@/lib/config-form';
 import { NEW_PROFILE_ID, draftOfGateway, type ProfileDraft } from './gateway-model';
+import { publishModelCandidates } from './model-candidates';
 
 /** 网关表单状态与档案动作（档案折叠条、新建草稿、测试连通、两段式预览确认）。 */
 export function useGatewayForm({
@@ -27,6 +29,7 @@ export function useGatewayForm({
 }) {
   const t = useT();
   const { show } = useToast();
+  const queryClient = useQueryClient();
   // 项目视图三分：支持项目级覆盖（操作只留档案行激活）/ 网关为全局配置（整体只读）/ 全局视图。
   const projectView = projectId != null && gateway.projectFile != null;
   const globalOnlyView = projectId != null && gateway.projectFile == null;
@@ -74,7 +77,13 @@ export function useGatewayForm({
   };
 
   /** 按给定地址/Key 拉模型清单（档案展开与草稿补丁共用；失败静默）。 */
-  const fetchProfileCandidates = async (id: string, baseUrl: string, token: string): Promise<void> => {
+  const fetchProfileCandidates = async (
+    id: string,
+    baseUrl: string,
+    token: string,
+    wireFormat: string,
+    modelsUrl: string,
+  ): Promise<void> => {
     if (!baseUrl || !token) return;
     try {
       const r = await api.postConfigModels({
@@ -84,8 +93,13 @@ export function useGatewayForm({
         baseUrl,
         authToken: token,
         apiKey: token,
+        wireFormat,
+        ...(modelsUrl ? { modelsUrl } : {}),
       });
-      if (r.models.length > 0) setProfileCandidates((c) => ({ ...c, [id]: r.models }));
+      if (r.models.length > 0) {
+        setProfileCandidates((c) => ({ ...c, [id]: r.models }));
+        publishModelCandidates(queryClient, harness, r.models);
+      }
     } catch {
       // 拉不到 = 该档案维持纯手输（草稿既有值不受影响）
     }
@@ -104,7 +118,7 @@ export function useGatewayForm({
       } else {
         next.add(g.id);
         // 展开即按档案存值拉模型清单（候选回填下拉；失败静默 = 纯手输照旧）
-        void fetchProfileCandidates(g.id, g.baseUrl, g.authToken);
+        void fetchProfileCandidates(g.id, g.baseUrl, g.authToken, g.wireFormat || gateway.defaultWireFormat, g.modelsUrl ?? '');
         setProfileDrafts((d) => (d[g.id] ? d : { ...d, [g.id]: draftOf(g) }));
       }
       return next;
@@ -122,7 +136,7 @@ export function useGatewayForm({
     setProfileCandidates((c) => ({ ...c, [g.id]: null }));
     setProfileTestState((c) => ({ ...c, [g.id]: 'idle' }));
     setProfileTestNotes((c) => ({ ...c, [g.id]: null }));
-    void fetchProfileCandidates(g.id, g.baseUrl, g.authToken);
+    void fetchProfileCandidates(g.id, g.baseUrl, g.authToken, g.wireFormat || gateway.defaultWireFormat, g.modelsUrl ?? '');
   };
 
   /** 档案折叠条内测试：list=false 只验连通，true 拉清单回填候选。 */
@@ -138,10 +152,15 @@ export function useGatewayForm({
         projectId: null,
         ...(draft.baseUrl ? { baseUrl: draft.baseUrl } : {}),
         ...(draft.authToken ? { authToken: draft.authToken, apiKey: draft.authToken } : {}),
+        wireFormat: draft.wireFormat || gateway.defaultWireFormat,
+        ...(draft.modelsUrl ? { modelsUrl: draft.modelsUrl } : {}),
         mode: list ? 'list' : 'test',
         ...(draft.models[0]?.id ? { model: splitModelValue(draft.models[0].id).model } : {}),
       });
-      if (list) setProfileCandidates((c) => ({ ...c, [g.id]: r.models.length > 0 ? r.models : null }));
+      if (list) {
+        setProfileCandidates((c) => ({ ...c, [g.id]: r.models.length > 0 ? r.models : null }));
+        if (r.models.length > 0) publishModelCandidates(queryClient, harness, r.models);
+      }
       if (r.credential === 'ok') {
         setProfileTestState((c) => ({ ...c, [g.id]: 'ok' }));
         setProfileTestNotes((c) => ({ ...c, [g.id]: list ? t('cfg.setup.testOk', { n: r.models.length }) : t('cfg.setup.testConnected') }));
@@ -172,6 +191,7 @@ export function useGatewayForm({
         authToken: draft.authToken,
         ...(draft.models.length > 0 ? { models: draft.models } : { models: [] }),
         wireFormat: draft.wireFormat || gateway.defaultWireFormat,
+        modelsUrl: draft.modelsUrl ?? '',
         projectId: null,
       });
       show('success', t('cfg.setup.profileSaved'));
@@ -200,6 +220,7 @@ export function useGatewayForm({
             authToken: draft.authToken,
             models: draft.models,
             wireFormat: wire,
+            modelsUrl: draft.modelsUrl ?? '',
             projectId: null,
           });
           if (r.gateway) {
@@ -213,7 +234,7 @@ export function useGatewayForm({
           setProfileBusy((c) => ({ ...c, [g.id]: false }));
         }
       },
-      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire },
+      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire, modelsUrl: draft.modelsUrl ?? '' },
     );
   };
 
@@ -292,9 +313,18 @@ export function useGatewayForm({
       baseUrl: seed?.baseUrl ?? '',
       authToken: seed?.authToken ?? '',
       wireFormat: seed?.wireFormat || gateway.defaultWireFormat,
+      modelsUrl: '',
       models: [],
     });
-    if (seed?.baseUrl && seed.authToken) void fetchProfileCandidates(NEW_PROFILE_ID, seed.baseUrl, seed.authToken);
+    if (seed?.baseUrl && seed.authToken) {
+      void fetchProfileCandidates(
+        NEW_PROFILE_ID,
+        seed.baseUrl,
+        seed.authToken,
+        seed.wireFormat || gateway.defaultWireFormat,
+        '',
+      );
+    }
   };
 
   const dismissNewProfile = (): void => {
@@ -322,6 +352,7 @@ export function useGatewayForm({
         authToken: draft.authToken,
         ...(draft.models.length > 0 ? { models: draft.models } : { models: [] }),
         wireFormat: draft.wireFormat || gateway.defaultWireFormat,
+        modelsUrl: draft.modelsUrl ?? '',
         projectId: null,
       });
       show('success', t('cfg.setup.profileSaved'));
@@ -358,6 +389,7 @@ export function useGatewayForm({
             authToken: draft.authToken,
             models: draft.models,
             wireFormat: wire,
+            modelsUrl: draft.modelsUrl ?? '',
             projectId: null,
           });
           if (r.gateway) {
@@ -378,7 +410,7 @@ export function useGatewayForm({
           setProfileBusy((c) => ({ ...c, [NEW_PROFILE_ID]: false }));
         }
       },
-      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire },
+      { baseUrl: draft.baseUrl, authToken: draft.authToken, models: draft.models, wireFormat: wire, modelsUrl: draft.modelsUrl ?? '' },
     );
   };
 
@@ -395,10 +427,15 @@ export function useGatewayForm({
         projectId: null,
         ...(draft.baseUrl ? { baseUrl: draft.baseUrl } : {}),
         ...(draft.authToken ? { authToken: draft.authToken, apiKey: draft.authToken } : {}),
+        wireFormat: draft.wireFormat || gateway.defaultWireFormat,
+        ...(draft.modelsUrl ? { modelsUrl: draft.modelsUrl } : {}),
         mode: list ? 'list' : 'test',
         ...(draft.models[0]?.id ? { model: splitModelValue(draft.models[0].id).model } : {}),
       });
-      if (list) setProfileCandidates((c) => ({ ...c, [NEW_PROFILE_ID]: r.models.length > 0 ? r.models : null }));
+      if (list) {
+        setProfileCandidates((c) => ({ ...c, [NEW_PROFILE_ID]: r.models.length > 0 ? r.models : null }));
+        if (r.models.length > 0) publishModelCandidates(queryClient, harness, r.models);
+      }
       if (r.credential === 'ok') {
         setProfileTestState((c) => ({ ...c, [NEW_PROFILE_ID]: 'ok' }));
         setProfileTestNotes((c) => ({ ...c, [NEW_PROFILE_ID]: list ? t('cfg.setup.testOk', { n: r.models.length }) : t('cfg.setup.testConnected') }));

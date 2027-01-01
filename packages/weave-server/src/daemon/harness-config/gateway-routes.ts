@@ -95,7 +95,8 @@ export async function handleConfigGatewayRoutes(
         return true;
       }
       const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : undefined;
-      const meta = await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat });
+      const modelsUrl = typeof body['modelsUrl'] === 'string' ? body['modelsUrl'].trim() : undefined;
+      const meta = await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat, ...(modelsUrl !== undefined ? { modelsUrl } : {}) });
       sendJson(res, 200, { ok: true, shared: meta, gateways: await listSharedGateways(root) });
       return true;
     }
@@ -203,6 +204,7 @@ export async function handleConfigGatewayRoutes(
       const authToken = typeof body['authToken'] === 'string' ? body['authToken'].trim() : '';
       const name = typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : '';
       const wireFormat = typeof body['wireFormat'] === 'string' ? body['wireFormat'] : gw.defaultWireFormat;
+      const modelsUrl = typeof body['modelsUrl'] === 'string' ? body['modelsUrl'].trim() : '';
       const model = typeof body['model'] === 'string' ? body['model'].trim() : '';
       if (!baseUrl || !authToken || !name) {
         sendJson(res, 400, { error: 'Missing baseUrl/authToken/name' });
@@ -214,12 +216,13 @@ export async function handleConfigGatewayRoutes(
         baseUrl,
         authToken,
         wireFormat,
+        ...(body['modelsUrl'] !== undefined ? { modelsUrl: modelsUrl || null } : {}),
         model: model || null,
         ...(models !== undefined ? { models } : {}),
       });
       // 配置即采集（2026-12-08 裁决）：存档案的同时把网关收进通用表（跨 harness
       // 代入候选）；按名字 upsert，重复保存同一名只更新不重复。
-      await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat });
+      await upsertSharedGateway(root, { name, baseUrl, authToken, wireFormat, modelsUrl });
       sendJson(res, 200, { ok: true, gateway: meta, ...(await listGateways(root, harness)) });
       return true;
     }

@@ -9,11 +9,11 @@ import type {
   ConfigKeySpec,
   ConfigPermissionsSurface,
   ConfigManagedEntry,
-  ConfigModelOption,
   ConfigSurface,
   ProvisionSurface,
 } from '../driver.js';
 import { CONFIG_SHAPE_OVERRIDES } from './config-shapes.js';
+import { fetchGatewayModels } from '../shared/model-fetch.js';
 import { WEAVE_MARKETPLACE } from './plugins.js';
 import {
   CLAUDE_ENV_VARS,
@@ -28,7 +28,6 @@ import {
 
 const MAX_BYTES = 2 * 1024 * 1024;
 const DEFAULT_BASE_URL = 'https://api.anthropic.com';
-const ANTHROPIC_VERSION = '2023-06-01';
 
 /**
  * 表单只读的 weave 托管键（点号路径）。`statusLine` 另按「命令是否指向 weave」判。
@@ -150,7 +149,7 @@ function credentialOf(
   values: Record<string, unknown>,
   inherited: Record<string, unknown> | null,
   input: { apiKey?: string | null; authToken?: string | null },
-): Record<string, string> {
+): { token: string; authScheme: 'api-key' | 'bearer' } | null {
   const envOf = (src: Record<string, unknown> | null): Record<string, unknown> =>
     src && isPlainObject(src['env']) ? (src['env'] as Record<string, unknown>) : {};
   const str = (env: Record<string, unknown>, name: string): string =>
@@ -159,15 +158,17 @@ function credentialOf(
   // 跨档混搭会把 user 档的 key 发去项目档的网关）；整档都没有才继承 user 档。
   const own = envOf(values);
   const inh = envOf(inherited);
-  const apiKey =
-    input.apiKey || str(own, 'ANTHROPIC_API_KEY') || (str(own, 'ANTHROPIC_AUTH_TOKEN') ? '' : str(inh, 'ANTHROPIC_API_KEY'));
-  const authToken =
-    input.authToken ||
-    str(own, 'ANTHROPIC_AUTH_TOKEN') ||
-    (str(own, 'ANTHROPIC_API_KEY') ? '' : str(inh, 'ANTHROPIC_AUTH_TOKEN'));
-  if (apiKey) return { 'x-api-key': apiKey };
-  if (authToken) return { authorization: `Bearer ${authToken}` };
-  return {};
+  if (input.authToken) return { token: input.authToken, authScheme: 'bearer' };
+  if (input.apiKey) return { token: input.apiKey, authScheme: 'api-key' };
+  const ownKey = str(own, 'ANTHROPIC_API_KEY');
+  if (ownKey) return { token: ownKey, authScheme: 'api-key' };
+  const ownToken = str(own, 'ANTHROPIC_AUTH_TOKEN');
+  if (ownToken) return { token: ownToken, authScheme: 'bearer' };
+  const inhKey = str(inh, 'ANTHROPIC_API_KEY');
+  if (inhKey) return { token: inhKey, authScheme: 'api-key' };
+  const inhToken = str(inh, 'ANTHROPIC_AUTH_TOKEN');
+  if (inhToken) return { token: inhToken, authScheme: 'bearer' };
+  return null;
 }
 
 /**
@@ -202,7 +203,7 @@ const GATEWAY: ConfigGatewaySurface = {
   // env 键官方词表 scope any——项目档 .claude/settings.json 的 env 网关四键覆盖
   // 全局（设置层级 user < project），项目级独立激活走这里。
   projectFile: 'project',
-  wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)' }],
+  wireFormats: [{ id: 'anthropic', label: 'Anthropic (/v1/messages)', apiFormat: 'anthropic-messages' }],
   defaultWireFormat: 'anthropic',
   // 默认模型、子代理模型与四个别名档分别配置；子代理空值回落宿主默认。
   modelSlots: [
@@ -435,31 +436,63 @@ export const CLAUDE_CONFIG: ConfigSurface = {
         : '';
     // baseUrl 有人会把 `/v1` 一起填进来，按 SDK 的根口径收齐后再拼 `/v1/models`
     const baseUrl = (input.baseUrl || configured || inheritedUrl || DEFAULT_BASE_URL).replace(/\/+$/, '').replace(/\/v1$/, '');
-    const header = credentialOf(input.values, inherited, input);
-    // test 模式只取一条：验通即可，清单不回（清单走 list 模式）
+    const cred = credentialOf(input.values, inherited, input);
     const testOnly = input.mode === 'test';
-    const res = await fetch(`${baseUrl}/v1/models?limit=${testOnly ? 1 : 1000}`, {
-      headers: { 'anthropic-version': ANTHROPIC_VERSION, ...header },
-      signal: AbortSignal.timeout(input.timeoutMs ?? 10_000),
+    const models = await fetchGatewayModels({
+      baseUrl,
+      apiKey: cred?.token ?? '',
+      apiFormat: 'anthropic-messages',
+      authScheme: cred?.authScheme ?? 'bearer',
+      modelsUrl: input.modelsUrl,
+      limit: testOnly ? 1 : 1000,
+      timeoutMs: input.timeoutMs ?? 10_000,
     });
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 200);
-      throw new Error(`模型列表请求失败：HTTP ${res.status}${detail ? ` ${detail}` : ''}`);
-    }
-    const body = (await res.json()) as { data?: unknown };
-    const models: ConfigModelOption[] = [];
-    if (Array.isArray(body.data)) {
-      for (const item of body.data) {
-        if (!isPlainObject(item) || typeof item['id'] !== 'string') continue;
-        models.push({
-          id: item['id'],
-          ...(typeof item['display_name'] === 'string' ? { name: item['display_name'] } : {}),
-          ...(typeof item['created_at'] === 'string' ? { createdAt: item['created_at'] } : {}),
-        });
-      }
-    }
     // 走到这里 = 网关应答了 = 连通与凭据都验过（失败在上方抛出）
     return { models: testOnly ? [] : models, baseUrl, credential: 'ok' };
+  },
+
+  officialModels: {
+    async list(input) {
+      const home = input.homedir ?? osHomedir();
+      let oauthToken = process.env['CLAUDE_CODE_OAUTH_TOKEN']?.trim() ?? '';
+      if (!oauthToken) {
+        try {
+          const raw = JSON.parse(await fs.readFile(path.join(home, '.claude', '.credentials.json'), 'utf-8')) as Record<string, unknown>;
+          const oauth = isPlainObject(raw['claudeAiOauth']) ? raw['claudeAiOauth'] : null;
+          if (oauth && typeof oauth['accessToken'] === 'string') oauthToken = oauth['accessToken'].trim();
+        } catch {
+          oauthToken = '';
+        }
+      }
+      const attempts: Array<{ token: string; authScheme: 'api-key' | 'bearer'; headers?: Record<string, string> }> = [];
+      if (oauthToken) {
+        attempts.push({ token: oauthToken, authScheme: 'bearer', headers: { 'anthropic-beta': 'oauth-2025-04-20' } });
+      }
+      const apiKey = process.env['ANTHROPIC_API_KEY']?.trim();
+      if (apiKey) attempts.push({ token: apiKey, authScheme: 'api-key' });
+      const authToken = process.env['ANTHROPIC_AUTH_TOKEN']?.trim();
+      if (authToken) attempts.push({ token: authToken, authScheme: 'bearer' });
+      if (attempts.length === 0) {
+        throw new Error('未找到 Claude 官方登录凭据（~/.claude/.credentials.json 或 CLAUDE_CODE_OAUTH_TOKEN）');
+      }
+      let lastErr: Error | null = null;
+      for (const attempt of attempts) {
+        try {
+          return await fetchGatewayModels({
+            baseUrl: DEFAULT_BASE_URL,
+            apiKey: attempt.token,
+            apiFormat: 'anthropic-messages',
+            authScheme: attempt.authScheme,
+            limit: 1000,
+            timeoutMs: input.timeoutMs ?? 10_000,
+            requestHeaders: attempt.headers,
+          });
+        } catch (e) {
+          lastErr = e instanceof Error ? e : new Error(String(e));
+        }
+      }
+      throw lastErr ?? new Error('Claude 官方模型拉取失败');
+    },
   },
 
   rawFormat: 'json',

@@ -5,6 +5,7 @@ export interface ProfileDraft {
   baseUrl: string;
   authToken: string;
   wireFormat: string;
+  modelsUrl?: string;
   models: GatewayModelRow[];
 }
 
@@ -17,6 +18,7 @@ export function draftOfGateway(g: GatewayEntryRow, defaultWireFormat: string): P
     baseUrl: g.baseUrl,
     authToken: g.authToken,
     wireFormat: g.wireFormat || defaultWireFormat,
+    modelsUrl: g.modelsUrl ?? '',
     models: (g.models ?? []).map((m) => ({ ...m })),
   };
 }
